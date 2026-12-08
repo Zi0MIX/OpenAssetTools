@@ -85,9 +85,6 @@ namespace menu::t5
         // Whether white space separates the token from the text before it (PC_WhiteSpaceBeforeToken)
         bool m_white_space_before = false;
 
-        // How many macro expansions produced the token, to stop expansions the game would never finish
-        int m_expansion_depth = 0;
-
         [[nodiscard]] bool Is(const char* str) const
         {
             return m_string == str;

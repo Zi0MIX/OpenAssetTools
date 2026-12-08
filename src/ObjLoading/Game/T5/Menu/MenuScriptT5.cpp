@@ -474,7 +474,17 @@ bool MenuScript::ReadString(ScriptToken& token, char quote)
 
     // The game's tokens are C strings: an escaped NUL character ends the string there, without its closing quote
     if (const auto nul = token.m_string.find('\0'); nul != std::string::npos)
+    {
+        // Only the opening quote would be left. Removing the quotes or joining such a string accesses the character
+        // before the string in the game (StripDoubleQuotes, PC_ReadToken, PC_MergeTokens).
+        if (nul == 1u && token.m_type == MenuTokenType::STRING)
+        {
+            Error("string starts with an escaped NUL character, the game accesses memory before the string then");
+            return false;
+        }
+
         token.m_string.resize(nul);
+    }
 
     return true;
 }

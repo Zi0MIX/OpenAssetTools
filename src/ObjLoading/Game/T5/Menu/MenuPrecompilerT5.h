@@ -61,6 +61,9 @@ namespace menu::t5
 
         [[nodiscard]] bool HasError() const;
 
+        // Opens a file from the search paths like an included file, for keywords that read files (UI_FileText)
+        [[nodiscard]] std::optional<std::string> ReadFile(const std::string& path) const;
+
         // Reports a message at the current position like PC_SourceError and PC_SourceWarning do
         void Error(const std::string& message);
         void Warning(const std::string& message) const;
@@ -115,6 +118,9 @@ namespace menu::t5
         bool ReadDefineParameters(const std::string& name, const Define& define, std::vector<std::vector<ScriptToken>>& parameters);
         bool ExpandDefine(const ScriptToken& defineToken, const Define& define, std::vector<ScriptToken>& result);
         bool ExpandDefineIntoSource(const ScriptToken& defineToken, const Define& define);
+        bool CheckExpansionEnds(const ScriptToken& defineToken);
+        void ResetExpansionTracking();
+        bool CheckPendingTokenCount(size_t additionalTokens, const std::string& defineName);
         bool StringizeTokens(const std::vector<ScriptToken>& tokens, ScriptToken& result);
         bool MergeTokens(ScriptToken& first, const ScriptToken& second);
         [[nodiscard]] const Define* FindDefine(const std::string& name) const;
@@ -157,5 +163,21 @@ namespace menu::t5
         ScriptToken m_last_token;
         bool m_has_last_token;
         bool m_error;
+
+        // Changes with every directive, which can change macros and conditional blocks
+        unsigned m_state_version = 0u;
+
+        // Macro expansions since a token was last read from a file, and the state they are compared with to find
+        // expansions that repeat themselves (Brent's cycle detection)
+        size_t m_expansions_without_source = 0u;
+        bool m_has_cycle_state = false;
+        std::string m_cycle_define;
+        unsigned m_cycle_state_version = 0u;
+        std::vector<ScriptToken> m_cycle_tokens;
+        size_t m_cycle_steps = 0u;
+        size_t m_cycle_period_limit = 1u;
+
+        // Strings that follow each other are read with recursive calls like the game does
+        unsigned m_concatenation_depth = 0u;
     };
 } // namespace menu::t5

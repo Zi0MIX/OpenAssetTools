@@ -68,9 +68,22 @@ namespace menu::t5::parser
 
     void MenuFileParser::ErrorAndContinue(const std::string& message)
     {
-        ReportError(m_precompiler.GetFileName(), m_precompiler.GetLine(), message);
-        if (m_tolerated_failure_depth == 0)
-            m_continued_after_error = true;
+        if (m_tolerated_failure_depth > 0)
+        {
+            ReportError(m_precompiler.GetFileName(), m_precompiler.GetLine(), message);
+            return;
+        }
+
+        m_continued_after_error = true;
+
+        // A file with an error in a macro that is used everywhere would otherwise print it for every use
+        constexpr auto MAX_REPORTED_ERRORS = 100u;
+        if (m_continued_error_count < MAX_REPORTED_ERRORS)
+            ReportError(m_precompiler.GetFileName(), m_precompiler.GetLine(), message);
+        else if (m_continued_error_count == MAX_REPORTED_ERRORS)
+            con::error("{}: more than {} errors, not reporting the rest of this file", m_precompiler.GetFileName(), MAX_REPORTED_ERRORS);
+
+        m_continued_error_count++;
     }
 
     void MenuFileParser::Warn(const std::string& message) const
@@ -230,7 +243,16 @@ namespace menu::t5::parser
             if (!ParseConstantExpression(true, value))
                 return false;
 
-            out = static_cast<float>(value.m_is_int ? static_cast<double>(value.m_int) : value.m_double);
+            // Numbers are floats here, only comparisons and logical operators give integers. The game asserts that the
+            // result is a float and reads the integer's memory as one.
+            if (value.m_is_int)
+            {
+                Error("expected a float expression but the expression gives an integer, the game reads it as a broken float. Add 0.0 to "
+                      "the result of comparisons");
+                return false;
+            }
+
+            out = static_cast<float>(value.m_double);
             return true;
         }
 

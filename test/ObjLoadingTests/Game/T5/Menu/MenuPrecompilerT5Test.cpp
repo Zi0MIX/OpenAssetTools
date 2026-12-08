@@ -165,6 +165,52 @@ namespace test::game::t5::menu
         CHECK_FALSE(Precompile("#define A B\n#define B A\nA"));
     }
 
+    TEST_CASE("MenuPrecompilerT5: Fails on macros that repeat themselves or grow without end", "[t5][menu][precompiler]")
+    {
+        const auto text = GENERATE("#define F(a) G(a)\n#define G(a) F(a)\nF(1)",
+                                   "#define F(a) G(a a)\n#define G(a) F(a a)\nF(1)",
+                                   "#define A B C\n#define B A\n#define C x\nA",
+                                   "#define A(x) B(x x)\n#define B(x) A(x x)\n{ menuDef { name \"m\" rect A(1) 2 3 4 } }");
+        CHECK_FALSE(Precompile(text));
+    }
+
+    TEST_CASE("MenuPrecompilerT5: Finds long cycles of macros", "[t5][menu][precompiler]")
+    {
+        constexpr auto CYCLE_LENGTH = 5000;
+        std::string text;
+        for (auto i = 0; i < CYCLE_LENGTH; i++)
+            text += std::format("#define M{}(a) M{}(a)\n", i, (i + 1) % CYCLE_LENGTH);
+        text += "M0(1)";
+
+        CHECK_FALSE(Precompile(text));
+    }
+
+    TEST_CASE("MenuPrecompilerT5: Expands macros that double their tokens while they end", "[t5][menu][precompiler]")
+    {
+        constexpr auto DOUBLINGS = 19;
+        constexpr auto TOKENS = 1uz << DOUBLINGS;
+
+        // About a million expansions
+        std::string expansions = "#define F0(x) x\n";
+        for (auto i = 1; i <= DOUBLINGS; i++)
+            expansions += std::format("#define F{}(x) F{}(x) F{}(x)\n", i, i - 1, i - 1);
+        expansions += std::format("F{}(1)", DOUBLINGS);
+
+        const auto expanded = Precompile(expansions);
+        REQUIRE(expanded);
+        CHECK(expanded->size() == TOKENS * 2 - 1);
+
+        // Arguments with half a million tokens
+        std::string arguments = "#define G0(x) x\n";
+        for (auto i = 1; i <= DOUBLINGS; i++)
+            arguments += std::format("#define G{}(x) G{}(x x)\n", i, i - 1);
+        arguments += std::format("G{}(1)", DOUBLINGS);
+
+        const auto passed = Precompile(arguments);
+        REQUIRE(passed);
+        CHECK(passed->size() == TOKENS * 2 - 1);
+    }
+
     TEST_CASE("MenuPrecompilerT5: Expands long chains of macros that end", "[t5][menu][precompiler]")
     {
         // The Mod Tools linker builds a chain of 1201 macros
@@ -300,6 +346,8 @@ namespace test::game::t5::menu
                      std::pair<std::string, std::string>{"2.675", "2.67"},
                      std::pair<std::string, std::string>{"0.0 - 0.125", "- 0.13"},
                      std::pair<std::string, std::string>{"16777216.0 * 16777216.0 * 16777216.0", "4722366482869645200000.00"},
+                     std::pair<std::string, std::string>{"16777216.0 * 16777216.0 * 16777216.0 * 8.0", "37778931862957162000000.00"},
+                     std::pair<std::string, std::string>{"16777216.0 * 16777216.0 * 16777216.0 * 16777216.0", "79228162514264338000000000000.00"},
                      std::pair<std::string, std::string>{"1000000.0 * 1000000.0 * 1000000.0 * 1000000.0 * 1000000.0", "1000000015047466200000000000000.00"});
 
         CHECK(Precompile(std::format("$evalfloat({})", expression)) == expected);
@@ -485,6 +533,29 @@ namespace test::game::t5::menu
         CHECK(Precompile("#define S \"ab\\0c\"\nS \"d\"") == "\"ad\"");
         CHECK(Precompile("#define S \"a\\0b\"\nS \"c\"") == "\"c\"");
         CHECK(Precompile("#define S \"b\\0c\"\nx \"a\" S") == "x \"ab\"");
+        CHECK(Precompile("#define S \"b\\0c\"\nx S S S") == "x \"b\"");
+        CHECK(Precompile("#define S \"b\\0c\"\nx \"a\" S S") == "x \"ab\"");
+    }
+
+    TEST_CASE("MenuPrecompilerT5: Fails on strings that start with an escaped NUL character", "[t5][menu][precompiler]")
+    {
+        // Only the opening quote would be left, the game accesses the character before the string when it removes the quotes
+        const auto text = GENERATE("\"\\0\"", "#define S \"\\0\"\nx S S S", "#define M(a, b, c, d) a b c d\nM(\"\\0\", \"\\0\", \"\\0\", \"\\0\")");
+        CHECK_FALSE(Precompile(text));
+    }
+
+    TEST_CASE("MenuPrecompilerT5: Fails on more strings following each other than the game can read", "[t5][menu][precompiler]")
+    {
+        // Empty strings never reach the length limit of a token
+        std::string tooMany = "#define E \"\"\nx";
+        for (auto i = 0; i < 1001; i++)
+            tooMany += " E";
+        CHECK_FALSE(Precompile(tooMany));
+
+        std::string text = "#define S \"a\"\nx";
+        for (auto i = 0; i < 500; i++)
+            text += " S";
+        CHECK(Precompile(text) == "x \"" + std::string(500, 'a') + "\"");
     }
 
     TEST_CASE("MenuPrecompilerT5: Fails on concatenated strings longer than MAX_TOKEN", "[t5][menu][precompiler]")
