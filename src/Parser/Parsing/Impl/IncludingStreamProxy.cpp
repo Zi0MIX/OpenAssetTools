@@ -114,8 +114,16 @@ bool IncludingStreamProxy::MatchPragmaOnceDirective(const ParserLine& line, cons
     return true;
 }
 
+void IncludingStreamProxy::SetConditionalBlockState(std::function<bool()> isInActiveBlock)
+{
+    m_is_in_active_block = std::move(isInActiveBlock);
+}
+
 bool IncludingStreamProxy::MatchDirectives(const ParserLine& line)
 {
+    if (m_is_in_active_block && !m_is_in_active_block())
+        return false;
+
     size_t directiveStartPos, directiveEndPos;
 
     if (!FindDirective(line, directiveStartPos, directiveEndPos))

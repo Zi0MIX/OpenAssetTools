@@ -69,6 +69,11 @@ public:
     void AddDefine(Define define);
     void Undefine(const std::string& name);
 
+    /**
+     * \brief Whether lines are currently passed on, that is no conditional block (#if, #ifdef, ...) is inactive.
+     */
+    [[nodiscard]] bool IsInActiveBlock() const;
+
     [[nodiscard]] std::unique_ptr<ISimpleExpression> ParseExpression(std::shared_ptr<std::string> fileName, int lineNumber, std::string expressionString);
 
     ParserLine NextLine() override;
@@ -109,7 +114,10 @@ private:
     bool FindNextMacro(const std::string& input, unsigned& inputPos, unsigned& defineStart, const DefinesStreamProxy::Define*& define) const;
 
     static void ProcessTokenPastingOperators(const ParserLine& line, const unsigned& linePos, std::string& input);
-    static void InsertMacroParameters(std::ostringstream& out, const DefinesStreamProxy::Define* macro, const std::vector<std::string>& parameterValues);
+    static void InsertMacroParameters(std::ostringstream& out,
+                                      const DefinesStreamProxy::Define* macro,
+                                      const std::vector<std::string>& parameterValues,
+                                      const std::vector<std::string>& expandedParameterValues);
     void ExpandMacro(ParserLine& line,
                      unsigned& linePos,
                      std::ostringstream& out,

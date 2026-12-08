@@ -507,6 +507,11 @@ bool DefinesStreamProxy::MatchEndifDirective(const ParserLine& line, const size_
     return true;
 }
 
+bool DefinesStreamProxy::IsInActiveBlock() const
+{
+    return m_modes.empty() || m_modes.top() == BlockMode::IN_BLOCK;
+}
+
 bool DefinesStreamProxy::MatchDirectives(const ParserLine& line)
 {
     size_t directiveStartPos;
@@ -856,7 +861,10 @@ void DefinesStreamProxy::ProcessTokenPastingOperators(const ParserLine& line, co
     input = pasteOutput.str();
 }
 
-void DefinesStreamProxy::InsertMacroParameters(std::ostringstream& out, const Define* macro, const std::vector<std::string>& parameterValues)
+void DefinesStreamProxy::InsertMacroParameters(std::ostringstream& out,
+                                               const Define* macro,
+                                               const std::vector<std::string>& parameterValues,
+                                               const std::vector<std::string>& expandedParameterValues)
 {
     if (parameterValues.empty() || macro->m_parameter_positions.empty())
     {
@@ -874,7 +882,7 @@ void DefinesStreamProxy::InsertMacroParameters(std::ostringstream& out, const De
         {
             if (!parameterPosition.m_stringize)
             {
-                out << parameterValues[parameterPosition.m_parameter_index];
+                out << expandedParameterValues[parameterPosition.m_parameter_index];
             }
             else
                 out << '"' << utils::EscapeStringForQuotationMarks(parameterValues[parameterPosition.m_parameter_index]) << '"';
@@ -911,8 +919,26 @@ void DefinesStreamProxy::ExpandMacro(ParserLine& line,
         values = &pastedValues;
     }
 
+    // Like the C preprocessor, arguments are fully macro expanded before they are substituted.
+    // Stringized arguments and arguments of macros that use token pasting are substituted as they are.
+    std::vector<std::string> expandedValues;
+    if (!macro->m_contains_token_pasting_operators && !values->empty())
+    {
+        // Arguments are expanded in the context of the macro usage, in which the macro itself is not being expanded yet
+        std::vector<const Define*> argumentCallstack(callstack);
+        if (!argumentCallstack.empty() && argumentCallstack.back() == macro)
+            argumentCallstack.pop_back();
+
+        expandedValues = *values;
+        for (auto& value : expandedValues)
+        {
+            auto argumentLinePos = linePos;
+            ProcessNestedMacros(line, argumentLinePos, argumentCallstack, value);
+        }
+    }
+
     std::ostringstream rawOutput;
-    InsertMacroParameters(rawOutput, macro, *values);
+    InsertMacroParameters(rawOutput, macro, *values, expandedValues.empty() ? *values : expandedValues);
 
     std::string str = rawOutput.str();
     ProcessNestedMacros(line, linePos, callstack, str);
