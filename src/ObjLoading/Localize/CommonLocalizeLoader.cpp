@@ -2,6 +2,8 @@
 
 #include "Localize/LocalizeCommon.h"
 #include "Localize/Parsing/LocalizeFileReader.h"
+#include "ObjLoading.h"
+#include "Utils/StringUtils.h"
 
 #include <format>
 
@@ -11,20 +13,32 @@ CommonLocalizeLoader::CommonLocalizeLoader(ISearchPath& searchPath, Zone& zone)
 {
 }
 
-std::string CommonLocalizeLoader::GetFileName(const std::string& assetName) const
+namespace
 {
-    return std::format("{}/localizedstrings/{}.str", LocalizeCommon::GetNameOfLanguage(m_zone.m_language), assetName);
-}
+    // Keys of localized strings are prefixed with the upper case name of their file, e.g. "YES" in "menu.str" becomes "MENU_YES"
+    std::string GetKeyPrefix(const std::string& assetName)
+    {
+        const auto lastSeparator = assetName.find_last_of("/\\");
+        auto prefix = lastSeparator == std::string::npos ? assetName : assetName.substr(lastSeparator + 1);
+        utils::MakeStringUpperCase(prefix);
+        prefix += '_';
+
+        return prefix;
+    }
+} // namespace
 
 AssetCreationResult CommonLocalizeLoader::CreateLocalizeAsset(const std::string& assetName, AssetCreationContext& context)
 {
-    std::string fileName = GetFileName(assetName);
-
-    const auto file = m_search_path.Open(fileName);
+    // Localize files contain the values of all languages, so they may also be placed outside of a language folder
+    auto file = m_search_path.Open(std::format("{}/localizedstrings/{}.str", LocalizeCommon::GetNameOfLanguage(m_zone.m_language), assetName));
+    if (!file.IsOpen())
+        file = m_search_path.Open(std::format("localizedstrings/{}.str", assetName));
     if (!file.IsOpen())
         return AssetCreationResult::NoAction();
 
     LocalizeFileReader reader(*file.m_stream, assetName, m_zone.m_language, *this);
+    if (ObjLoading::Configuration.LocalizePrefixKeys)
+        reader.SetKeyPrefix(GetKeyPrefix(assetName));
 
     std::vector<CommonLocalizeEntry> localizeEntries;
     if (!reader.ReadLocalizeFile(localizeEntries))

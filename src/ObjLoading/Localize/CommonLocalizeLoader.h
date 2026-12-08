@@ -20,8 +20,6 @@ protected:
     virtual AssetCreationResult CreateAssetFromCommonAsset(const CommonLocalizeEntry& localizeEntry, AssetCreationContext& context) = 0;
 
 private:
-    std::string GetFileName(const std::string& assetName) const;
-
     bool CheckLocalizeEntryForDuplicates(const std::string& key) override;
 
     ISearchPath& m_search_path;

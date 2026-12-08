@@ -8,5 +8,6 @@ public:
     public:
         bool MenuPermissiveParsing = false;
         bool MenuNoOptimization = false;
+        bool LocalizePrefixKeys = false;
     } Configuration;
 };

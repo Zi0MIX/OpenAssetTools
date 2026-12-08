@@ -21,6 +21,7 @@ SequenceLocalizeFileReference::SequenceLocalizeFileReference()
 void SequenceLocalizeFileReference::ProcessMatch(LocalizeFileParserState* state, SequenceResult<SimpleParserValue>& result) const
 {
     const auto& nameToken = result.NextCapture(CAPTURE_REFERENCE_NAME);
-    state->m_current_reference = nameToken.m_type == SimpleParserValueType::IDENTIFIER ? nameToken.IdentifierValue() : nameToken.StringValue();
+    const auto& name = nameToken.m_type == SimpleParserValueType::IDENTIFIER ? nameToken.IdentifierValue() : nameToken.StringValue();
+    state->m_current_reference = state->m_key_prefix + name;
     state->m_current_reference_languages.clear();
 }

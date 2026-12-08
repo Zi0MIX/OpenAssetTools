@@ -116,6 +116,13 @@ const CommandLineOption* const OPTION_MENU_NO_OPTIMIZATION =
                         "information when dumped though.)")
     .Build();
 
+const CommandLineOption* const OPTION_LOCALIZE_PREFIX_KEYS =
+    CommandLineOption::Builder::Create()
+    .WithLongName("localize-prefix-keys")
+    .WithDescription("Prefixes the keys of localized strings with the upper case name of their file like the original linkers. "
+                        "(\"YES\" in \"menu.str\" becomes \"MENU_YES\")")
+    .Build();
+
 // clang-format on
 
 const CommandLineOption* const COMMAND_LINE_OPTIONS[]{
@@ -133,6 +140,7 @@ const CommandLineOption* const COMMAND_LINE_OPTIONS[]{
     OPTION_LOAD,
     OPTION_MENU_PERMISSIVE,
     OPTION_MENU_NO_OPTIMIZATION,
+    OPTION_LOCALIZE_PREFIX_KEYS,
 };
 
 LinkerArgs::LinkerArgs()
@@ -283,6 +291,10 @@ bool LinkerArgs::ParseArgs(const int argc, const char** argv, bool& shouldContin
     // --menu-no-optimization
     if (m_argument_parser.IsOptionSpecified(OPTION_MENU_NO_OPTIMIZATION))
         ObjLoading::Configuration.MenuNoOptimization = true;
+
+    // --localize-prefix-keys
+    if (m_argument_parser.IsOptionSpecified(OPTION_LOCALIZE_PREFIX_KEYS))
+        ObjLoading::Configuration.LocalizePrefixKeys = true;
 
     return true;
 }
