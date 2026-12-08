@@ -134,7 +134,8 @@ namespace
                     floatingValue = floatingValue * 10.0 + static_cast<double>(str[i] - '0');
             }
 
-            value = static_cast<unsigned>(static_cast<long long>(floatingValue));
+            // Values too large for a 64 bit integer convert to 0x8000000000000000 on x86, of which the low 32 bits are 0
+            value = floatingValue < 9223372036854775808.0 ? static_cast<unsigned>(static_cast<long long>(floatingValue)) : 0u;
         }
         else
         {
@@ -598,7 +599,22 @@ bool MenuTokenizer::ReadToken(MenuToken& token)
     if (m_error || !ReadRawToken(token))
         return false;
 
-    m_last_token = token;
+    // Like the precompiler, "$" starts a directive. Its only directives "$evalint(...)" and "$evalfloat(...)" are not used by any menu.
+    if (token.m_type == MenuTokenType::PUNCTUATION && token.m_string[0] == '$')
+    {
+        MenuToken name;
+        if (!ReadRawToken(name))
+            ReportError("found $ without name");
+        else if (name.m_lines_crossed > 0)
+            ReportError("found $ at end of line");
+        else if (name.m_type == MenuTokenType::NAME && (name.m_string == "evalint" || name.m_string == "evalfloat"))
+            ReportError(std::format("the precompiler directive ${} is not supported", name.m_string));
+        else
+            ReportError(std::format("unknown precompiler directive {}", name.m_string));
+
+        return false;
+    }
+
     m_has_last_token = true;
 
     // Callers get strings without their double quotes
@@ -606,20 +622,6 @@ bool MenuTokenizer::ReadToken(MenuToken& token)
         token.m_string = token.m_string.substr(1, token.m_string.size() - 2);
 
     m_last_token = token;
-    return true;
-}
-
-bool MenuTokenizer::ReadTokenOnSameLine(MenuToken& token)
-{
-    if (!ReadToken(token))
-        return false;
-
-    if (token.m_lines_crossed > 0)
-    {
-        UnreadToken();
-        return false;
-    }
-
     return true;
 }
 

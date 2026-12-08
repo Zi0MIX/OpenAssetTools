@@ -234,4 +234,32 @@ namespace test::parsing::impl::comment_removing_stream_proxy
 
         REQUIRE(proxy.Eof());
     }
+
+    TEST_CASE("CommentRemovingStreamProxy: Single quotes only protect comments when enabled", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "Hello 'world // and' universe // comment",
+            "Hello \"world's\" 'it\\'s /* not */' /* comment */ end",
+        };
+
+        SECTION("Disabled")
+        {
+            MockParserLineStream mockStream(lines);
+            CommentRemovingStreamProxy proxy(&mockStream);
+
+            REQUIRE(proxy.NextLine().m_line == "Hello 'world ");
+            REQUIRE(proxy.NextLine().m_line == "Hello \"world's\" 'it\\'s '  end");
+            REQUIRE(proxy.Eof());
+        }
+
+        SECTION("Enabled")
+        {
+            MockParserLineStream mockStream(lines);
+            CommentRemovingStreamProxy proxy(&mockStream, true);
+
+            REQUIRE(proxy.NextLine().m_line == "Hello 'world // and' universe ");
+            REQUIRE(proxy.NextLine().m_line == "Hello \"world's\" 'it\\'s /* not */'  end");
+            REQUIRE(proxy.Eof());
+        }
+    }
 } // namespace test::parsing::impl::comment_removing_stream_proxy

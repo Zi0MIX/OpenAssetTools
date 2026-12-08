@@ -1,11 +1,13 @@
 #include "Game/T5/Menu/LoaderMenuListT5.h"
 
+#include "Asset/IDefaultAssetCreator.h"
 #include "Game/T5/GameT5.h"
 #include "SearchPath/MockSearchPath.h"
 #include "Utils/MemoryManager.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <string>
 
 using namespace T5;
@@ -35,6 +37,41 @@ namespace
             return static_cast<XAssetInfo<MenuList>*>(result.GetAssetInfo());
         }
 
+        // Loads a menu file with a single menu and returns that menu
+        const menuDef_t* LoadSingleMenu(const std::string& menuText)
+        {
+            m_search_path.AddFileData("ui/single.menu", "{\n" + menuText + "\n}\n");
+            const auto* menuList = Load("ui/single.menu");
+            if (!menuList || menuList->Asset()->menuCount != 1)
+                return nullptr;
+
+            return menuList->Asset()->menus[0];
+        }
+
+        // Loads a menu with a single item and returns that item
+        const itemDef_s* LoadSingleItem(const std::string& itemText)
+        {
+            const auto* menu = LoadSingleMenu("menuDef\n{\nname \"single\"\nitemDef\n{\n" + itemText + "\n}\n}");
+            if (!menu || menu->itemCount != 1)
+                return nullptr;
+
+            return menu->items[0];
+        }
+
+        Material* AddMaterial(const std::string& name)
+        {
+            auto* material = m_memory.Alloc<Material>();
+            material->info.name = m_memory.Dup(name.c_str());
+            m_context.AddAsset<AssetMaterial>(name, material);
+
+            return material;
+        }
+
+        void AddDefaultMaterialCreator()
+        {
+            m_creators.AddDefaultAssetCreator(std::make_unique<DefaultAssetCreator<AssetMaterial>>(m_memory));
+        }
+
         MockSearchPath m_search_path;
         Zone m_zone;
         MemoryManager m_memory;
@@ -51,6 +88,17 @@ namespace
             script = script->next;
 
         return script;
+    }
+
+    const GenericEventScript* FindScript(const GenericEventHandler* handler, const std::string& action)
+    {
+        for (const auto* script = handler ? handler->eventScript : nullptr; script; script = script->next)
+        {
+            if (script->action && script->action == action)
+                return script;
+        }
+
+        return nullptr;
     }
 
     TEST_CASE("LoaderMenuListT5: Can load menu list with preprocessed menu file", "[t5][menu][assetloader]")
@@ -112,7 +160,8 @@ namespace
         REQUIRE(menu->itemCount == 1);
 
         const auto* item = menu->items[0];
-        CHECK(item->parent == menu);
+        // The game sets the parent when it loads the menu
+        CHECK_FALSE(item->parent);
         CHECK(item->type == 1);
         REQUIRE(item->typeData.textDef);
         CHECK(item->typeData.textDef->text == "@MENU_TEST"s);
@@ -204,5 +253,385 @@ namespace
 
         const auto result = test.m_loader->CreateAsset("ui/missing.txt", test.m_context);
         CHECK_FALSE(result.HasTakenAction());
+    }
+
+    TEST_CASE("LoaderMenuListT5: Constant expressions bind like the game's evaluator", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        const auto* item = test.LoadSingleItem("rect (1 ? 2 : 3 ? 4 : 5) (1 ? 2 : 3 && 5) (-(2 + 3) * 2) (7 / 2)\n"
+                                               "style (1 || 0 ? 0 : 0)\n"
+                                               "border (0x10 | 010)");
+        REQUIRE(item);
+
+        // The conditional operator is left associative, binds tighter than "||" and less tight than "&&"
+        CHECK(item->window.rectClient.x == Catch::Approx(4.0f));
+        CHECK(item->window.rectClient.y == Catch::Approx(1.0f));
+        CHECK(item->window.rectClient.w == Catch::Approx(-10.0f));
+        // Expressions of floats divide as floats
+        CHECK(item->window.rectClient.h == Catch::Approx(3.5f));
+        CHECK(item->window.style == 1);
+        // Hexadecimal and octal numbers
+        CHECK(item->window.border == 24);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on constant expressions the game cannot evaluate", "[t5][menu][assetloader]")
+    {
+        const std::string expression =
+            GENERATE("((-2147483647 - 1) / -1)", "((-2147483647 - 1) % -1)", "(1 / 0)", "(1 ? 2)", "(1 : 2)", "(1 ? 2 || 3 : 4)", "(5 (3))", "(1 +)", "(1 2)");
+
+        MenuTestContext test;
+        CHECK_FALSE(test.LoadSingleItem("style " + expression));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Compiles nested conditions and elseif blocks of event scripts", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        const auto* menu = test.LoadSingleMenu("menuDef\n"
+                                               "{\n"
+                                               "    name \"events\"\n"
+                                               "    onOpen\n"
+                                               "    {\n"
+                                               "        if (dvarBool(a))\n"
+                                               "        {\n"
+                                               "            play \"a\";\n"
+                                               "            if (dvarBool(b))\n"
+                                               "            {\n"
+                                               "                play \"b\";\n"
+                                               "            }\n"
+                                               "        }\n"
+                                               "        elseif (dvarBool(c))\n"
+                                               "        {\n"
+                                               "            play \"c\";\n"
+                                               "        }\n"
+                                               "        else\n"
+                                               "        {\n"
+                                               "            play \"d\";\n"
+                                               "        }\n"
+                                               "        play \"e\";\n"
+                                               "    }\n"
+                                               "}");
+        REQUIRE(menu);
+
+        const auto* a = FindScript(menu->onEvent, "play \"a\" ;");
+        const auto* b = FindScript(menu->onEvent, "play \"b\" ;");
+        const auto* c = FindScript(menu->onEvent, "play \"c\" ;");
+        const auto* d = FindScript(menu->onEvent, "play \"d\" ;");
+        const auto* e = FindScript(menu->onEvent, "play \"e\" ;");
+        REQUIRE(a);
+        REQUIRE(b);
+        REQUIRE(c);
+        REQUIRE(d);
+        REQUIRE(e);
+
+        CHECK(a->type == 1);
+        CHECK(a->fireOnTrue);
+        REQUIRE(a->condition.numRpn == 3);
+        CHECK(a->condition.rpn[0].data.constant.internals.string == "a"s);
+
+        // The nested condition is its own construct
+        CHECK(b->type == 1);
+        REQUIRE(b->condition.numRpn == 3);
+        CHECK(b->condition.rpn[0].data.constant.internals.string == "b"s);
+        CHECK(b->constructID != a->constructID);
+        CHECK(b->blockID != a->blockID);
+
+        CHECK(c->type == 2);
+        REQUIRE(c->condition.numRpn == 3);
+        CHECK(c->condition.rpn[0].data.constant.internals.string == "c"s);
+        CHECK(c->constructID == a->constructID);
+        CHECK(c->blockID != a->blockID);
+
+        CHECK(d->type == 3);
+        CHECK(d->constructID == a->constructID);
+        CHECK(d->blockID != c->blockID);
+
+        // Actions after the construct are unconditional again
+        CHECK(e->type == 0);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Compiles item states", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        const auto* item = test.LoadSingleItem("type 1\n"
+                                               "name \"item\"\n"
+                                               "rect 0 0 10 10\n"
+                                               "state\n"
+                                               "{\n"
+                                               "    name \"big\"\n"
+                                               "    rect 0 0 20 20\n"
+                                               "    onEnter { play \"grow\"; }\n"
+                                               "}");
+        REQUIRE(item);
+
+        // The properties set inside of a state belong to the state only
+        CHECK(item->window.name == "item"s);
+        CHECK(item->window.rectClient.w == Catch::Approx(10.0f));
+
+        REQUIRE(item->animInfo);
+        REQUIRE(item->animInfo->animStateCount == 2);
+        REQUIRE(item->animInfo->animStates);
+        REQUIRE(item->animInfo->animStates[0]);
+        REQUIRE(item->animInfo->animStates[1]);
+        CHECK(item->animInfo->animStates[0]->name == "Default"s);
+        CHECK(item->animInfo->animStates[0]->rectClient.w == Catch::Approx(10.0f));
+
+        const auto* state = item->animInfo->animStates[1];
+        CHECK(state->name == "big"s);
+        CHECK(state->rectClient.w == Catch::Approx(20.0f));
+        REQUIRE(state->onEvent);
+        CHECK(state->onEvent->name == "onEnter"s);
+        CHECK(FindScript(state->onEvent, "play \"grow\" ;"));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on misplaced states and onEnter", "[t5][menu][assetloader]")
+    {
+        const std::string itemText = GENERATE("type 1\nstate { state { rect 0 0 1 1 } }", "type 1\nonEnter { play \"a\"; }");
+
+        MenuTestContext test;
+        CHECK_FALSE(test.LoadSingleItem(itemText));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Compiles list box and multi items", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        const auto* menu = test.LoadSingleMenu("menuDef\n"
+                                               "{\n"
+                                               "    name \"lists\"\n"
+                                               "    itemDef\n"
+                                               "    {\n"
+                                               "        type 4\n"
+                                               "        elementheight 20\n"
+                                               "        feeder 5\n"
+                                               // Like in vanilla menus, the optional alignment ends each column's line
+                                               "        columns 2 0 40 10\n"
+                                               "                  50 40 12 2\n"
+                                               "    }\n"
+                                               "    itemDef\n"
+                                               "    {\n"
+                                               "        type 4\n"
+                                               "        menuitemsdef\n"
+                                               "        {\n"
+                                               "            maxRows 3\n"
+                                               "            menuColDef { type 0 rect 0 0 10 10 maxChars 8 }\n"
+                                               "            menuColDef { type 1 rect 10 0 10 10 maxChars 4 }\n"
+                                               "        }\n"
+                                               "    }\n"
+                                               "    itemDef\n"
+                                               "    {\n"
+                                               "        type 10\n"
+                                               // Directly following strings would be concatenated like in the engine
+                                               "        dvar \"test_multi\"\n"
+                                               "        dvarStrList { \"Low\"; \"low\"; \"High\"; \"high\" }\n"
+                                               "    }\n"
+                                               "}");
+        REQUIRE(menu);
+        REQUIRE(menu->itemCount == 3);
+
+        for (auto i = 0; i < 3; i++)
+        {
+            REQUIRE(menu->items[i]->typeData.textDef);
+            REQUIRE(menu->items[i]->typeData.textDef->textTypeData.focusItemDef);
+        }
+
+        const auto* listBox = menu->items[0]->typeData.textDef->textTypeData.focusItemDef->focusTypeData.listBox;
+        REQUIRE(listBox);
+        CHECK(listBox->elementHeight == Catch::Approx(20.0f));
+        CHECK(listBox->special == Catch::Approx(5.0f));
+        REQUIRE(listBox->numColumns == 2);
+        CHECK(listBox->columnInfo[0].rect.h == Catch::Approx(20.0f));
+        CHECK(listBox->columnInfo[1].rect.x == Catch::Approx(50.0f));
+        CHECK(listBox->columnInfo[1].rect.w == Catch::Approx(40.0f));
+        CHECK(listBox->columnInfo[1].maxChars == 12);
+        CHECK(listBox->columnInfo[1].rect.horzAlign == 2);
+        CHECK_FALSE(listBox->rows);
+
+        const auto* rowListBox = menu->items[1]->typeData.textDef->textTypeData.focusItemDef->focusTypeData.listBox;
+        REQUIRE(rowListBox);
+        REQUIRE(rowListBox->maxRows == 3);
+        REQUIRE(rowListBox->numColumns == 2);
+        REQUIRE(rowListBox->rows);
+        CHECK(rowListBox->columnInfo[1].rect.x == Catch::Approx(10.0f));
+        for (auto row = 0; row < 3; row++)
+        {
+            REQUIRE(rowListBox->rows[row].cells);
+            CHECK(rowListBox->rows[row].eventName);
+            CHECK(rowListBox->rows[row].cells[0].maxChars == 8);
+            CHECK(rowListBox->rows[row].cells[1].maxChars == 4);
+            CHECK(rowListBox->rows[row].cells[1].type == 1);
+            CHECK(rowListBox->rows[row].cells[1].stringValue);
+        }
+
+        const auto* multi = menu->items[2]->typeData.textDef->textTypeData.focusItemDef->focusTypeData.multi;
+        REQUIRE(multi);
+        REQUIRE(multi->count == 2);
+        CHECK(multi->strDef == 1);
+        CHECK(multi->dvarList[0] == "Low"s);
+        CHECK(multi->dvarStr[0] == "low"s);
+        CHECK(multi->dvarList[1] == "High"s);
+        CHECK(multi->dvarStr[1] == "high"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on item data that cannot be written", "[t5][menu][assetloader]")
+    {
+        const std::string itemText = GENERATE(
+            // Type data that exists would be written as the data of a different type
+            "type 4\nelementheight 20\ntype 2",
+            // The cells of the rows were created for a different number of columns
+            "type 4\nmenuitemsdef { maxRows 2 menuColDef { type 0 rect 0 0 10 10 maxChars 8 } }\ncolumns 2 0 40 10\n50 40 12",
+            "type 4\ncolumns -1",
+            "type 4\nmenuarea 2 1 0 0 10 10 -5 0 0 0",
+            "type 4\nmenuarea 1000000 1 0 0 10 10 100000 0 0 0",
+            "type 4\nmenuarea 2 1 0 0 10 10",
+            "type 4\nmenuitemsdef { maxRows 100000000 menuColDef { type 0 rect 0 0 10 10 maxChars 8 } }");
+
+        MenuTestContext test;
+        CHECK_FALSE(test.LoadSingleItem(itemText));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Materials starting with $ are references to runtime materials", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.AddDefaultMaterialCreator();
+        const auto* white = test.AddMaterial("white");
+
+        const auto* menu = test.LoadSingleMenu("menuDef\n"
+                                               "{\n"
+                                               "    name \"materials\"\n"
+                                               "    background \"white\"\n"
+                                               "    itemDef\n"
+                                               "    {\n"
+                                               "        type 2\n"
+                                               "        background \"$levelbriefing\"\n"
+                                               "    }\n"
+                                               "}");
+        REQUIRE(menu);
+        CHECK(menu->window.background == white);
+
+        REQUIRE(menu->itemCount == 1);
+        const auto* background = menu->items[0]->window.background;
+        REQUIRE(background);
+        CHECK(background->info.name == ",$levelbriefing"s);
+        CHECK_FALSE(test.m_zone.m_pools.GetAsset(AssetMaterial::EnumEntry, "$levelbriefing"));
+        CHECK(test.m_zone.m_pools.GetAssetOrAssetReference(AssetMaterial::EnumEntry, "$levelbriefing"));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Menu lists only load the files of loadMenu blocks", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/list.txt",
+                                       "// \"ui/commented.menu\"\n"
+                                       "{\n"
+                                       "    \"ui/ignored.menu\"\n"
+                                       "    loadMenu { \"ui/a.menu\" }\n"
+                                       "    /* loadMenu { \"ui/commented.menu\" } */\n"
+                                       "    LOADMENU { \"ui/b.menu\" }\n"
+                                       "}\n"
+                                       "loadMenu { \"ui/after_end.menu\" }\n");
+        test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+        test.m_search_path.AddFileData("ui/b.menu", "{ menuDef { name \"b\" } }");
+
+        const auto* menuList = test.Load("ui/list.txt");
+        REQUIRE(menuList);
+        REQUIRE(menuList->Asset()->menuCount == 2);
+        CHECK(menuList->Asset()->menus[0]->window.name == "a"s);
+        CHECK(menuList->Asset()->menus[1]->window.name == "b"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on malformed menu lists", "[t5][menu][assetloader]")
+    {
+        const std::string listText =
+            GENERATE("{ loadMenu \"ui/a.menu\" }", "{ loadMenu { \"ui/a.menu\"", "{ loadMenu { \"ui/a.menu }", "{ loadMenu { \"ui/missing.menu\" } }");
+
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/list.txt", listText);
+        test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+
+        CHECK_FALSE(test.Load("ui/list.txt"));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Global asset values apply to the following menus of the menu list", "[t5][menu][assetloader]")
+    {
+        const auto globalsFirst = GENERATE(true, false);
+
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/globals.menu", "{ assetGlobalDef { fadeClamp 0.5 fadeCycle 3 fadeAmount 0.25 fadeInAmount 0.125 } }");
+        test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+        test.m_search_path.AddFileData("ui/b.menu", "{ menuDef { name \"b\" } }");
+        test.m_search_path.AddFileData("ui/list_a.txt", "{ loadMenu { \"ui/globals.menu\" \"ui/a.menu\" } }");
+        test.m_search_path.AddFileData("ui/list_b.txt", "{ loadMenu { \"ui/globals.menu\" \"ui/b.menu\" } }");
+        test.m_search_path.AddFileData("ui/list_plain.txt", "{ loadMenu { \"ui/plain.menu\" } }");
+        test.m_search_path.AddFileData("ui/plain.menu", "{ menuDef { name \"plain\" } }");
+
+        // The second list reuses the already loaded file with the global asset values
+        REQUIRE(test.Load(globalsFirst ? "ui/list_a.txt" : "ui/list_b.txt"));
+        REQUIRE(test.Load(globalsFirst ? "ui/list_b.txt" : "ui/list_a.txt"));
+        REQUIRE(test.Load("ui/list_plain.txt"));
+
+        for (const auto* name : {"a", "b"})
+        {
+            const auto* menuInfo = test.m_zone.m_pools.GetAsset(AssetMenu::EnumEntry, name);
+            REQUIRE(menuInfo);
+            const auto* menu = static_cast<const menuDef_t*>(menuInfo->m_ptr);
+            CHECK(menu->fadeClamp == Catch::Approx(0.5f));
+            CHECK(menu->fadeCycle == 3);
+            CHECK(menu->fadeAmount == Catch::Approx(0.25f));
+            CHECK(menu->fadeInAmount == Catch::Approx(0.125f));
+        }
+
+        // Global asset values do not carry over to other menu lists
+        const auto* plainInfo = test.m_zone.m_pools.GetAsset(AssetMenu::EnumEntry, "plain");
+        REQUIRE(plainInfo);
+        const auto* plain = static_cast<const menuDef_t*>(plainInfo->m_ptr);
+        CHECK(plain->fadeClamp == Catch::Approx(0.0f));
+        CHECK(plain->fadeCycle == 0);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Comments are not removed from single quoted literals", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        const auto* item = test.LoadSingleItem("type 1\n"
+                                               "text 'a//b' // comment");
+        REQUIRE(item);
+        REQUIRE(item->typeData.textDef);
+
+        // Like the engine, single quoted literals keep their quotes
+        CHECK(item->typeData.textDef->text == "'a//b'"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on precompiler directives", "[t5][menu][assetloader]")
+    {
+        const std::string itemText = GENERATE("rect $evalint(1 + 2) 0 10 10", "rect $evalfloat(1.5) 0 10 10", "rect $unknown 0 10 10");
+
+        MenuTestContext test;
+        CHECK_FALSE(test.LoadSingleItem(itemText));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Compiles expressions to the engine's operator order", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        const auto* item = test.LoadSingleItem("type 1\n"
+                                               "visible when(dvarInt(\"x\") + 2 * 3 == 7)");
+        REQUIRE(item);
+
+        constexpr auto DVAR_INT_OPERATOR = 30;
+        constexpr auto OP_MULTIPLY = 2;
+        constexpr auto OP_ADD = 5;
+        constexpr auto OP_EQUALS = 13;
+
+        const auto& exp = item->visibleExp;
+        REQUIRE(exp.numRpn == 9);
+        CHECK(exp.rpn[0].type == RPN_CONSTANT);
+        CHECK(exp.rpn[0].data.constant.internals.string == "x"s);
+        CHECK(exp.rpn[1].type == RPN_CMD_IDX);
+        CHECK(exp.rpn[1].data.cmdIdx == DVAR_INT_OPERATOR);
+        CHECK(exp.rpn[2].type == RPN_CONSTANT);
+        CHECK(exp.rpn[2].data.constant.internals.intVal == 2);
+        CHECK(exp.rpn[3].type == RPN_CONSTANT);
+        CHECK(exp.rpn[3].data.constant.internals.intVal == 3);
+        CHECK(exp.rpn[4].data.cmdIdx == OP_MULTIPLY);
+        CHECK(exp.rpn[5].data.cmdIdx == OP_ADD);
+        CHECK(exp.rpn[6].data.constant.internals.intVal == 7);
+        CHECK(exp.rpn[7].data.cmdIdx == OP_EQUALS);
+        CHECK(exp.rpn[8].type == RPN_END);
     }
 } // namespace

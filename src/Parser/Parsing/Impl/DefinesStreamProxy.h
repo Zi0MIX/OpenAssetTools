@@ -23,6 +23,7 @@ public:
         unsigned m_parameter_index;
         unsigned m_parameter_position;
         bool m_stringize;
+        bool m_token_pasting;
     };
 
     class Define
@@ -41,6 +42,7 @@ public:
 
     private:
         void IdentifyTokenPasteOperatorOnly();
+        void IdentifyTokenPastingParameters();
     };
 
     enum class ParameterState : uint8_t
@@ -104,7 +106,7 @@ private:
     [[nodiscard]] bool MatchEndifDirective(const ParserLine& line, size_t directiveStartPosition, size_t directiveEndPosition);
     [[nodiscard]] bool MatchDirectives(const ParserLine& line);
 
-    static void ExtractParametersFromMacroUsage(
+    static bool ExtractParametersFromMacroUsage(
         const ParserLine& line, const unsigned& linePos, MacroParameterState& state, const std::string& input, unsigned& inputPos);
     bool FindMacroForIdentifier(const std::string& input, unsigned identifierStart, unsigned identifierEnd, const Define*& value) const;
 
