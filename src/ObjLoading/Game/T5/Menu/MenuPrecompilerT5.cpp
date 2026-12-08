@@ -739,7 +739,17 @@ bool MenuPrecompiler::ReadDirective()
             return DirectivePragma();
         if (name == "eval" || name == "evalfloat")
         {
-            // The game does not set the value of the number these directives produce, menus would get random values
+            // The game evaluates the expression even in skipped blocks, where the number it produces is dropped.
+            // Elsewhere menus would get random values: the game does not set the value of that number.
+            const auto integer = name == "eval";
+            std::int32_t intValue;
+            double floatValue;
+            if (!Evaluate(integer ? &intValue : nullptr, integer ? nullptr : &floatValue, integer))
+                return false;
+
+            if (m_skip > 0)
+                return true;
+
             Error(std::format("#{} is not supported, the game does not set the value of the number it produces", name));
             return false;
         }

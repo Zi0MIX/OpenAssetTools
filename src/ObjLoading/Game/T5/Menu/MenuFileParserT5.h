@@ -23,6 +23,12 @@ namespace menu::t5::parser
         MenuFileParser(MemoryManager& memory, AssetCreationContext& context, MenuLoadState& loadState, MenuPrecompiler& precompiler);
         bool Parse(std::vector<ParsedMenu>& menus);
 
+        // The keywords of menus and items with the functions that parse them, by lower case name like the game's tables
+        using MenuKeywordFunc = bool (MenuFileParser::*)(T5::menuDef_t& menu);
+        using ItemKeywordFunc = bool (MenuFileParser::*)(T5::itemDef_s& item);
+        static const std::unordered_map<std::string, MenuKeywordFunc>& MenuKeywords();
+        static const std::unordered_map<std::string, ItemKeywordFunc>& ItemKeywords();
+
     private:
         // =========================================================
         // Messages
@@ -118,10 +124,6 @@ namespace menu::t5::parser
         // Menus
         // =========================================================
 
-        using MenuKeywordFunc = bool (MenuFileParser::*)(T5::menuDef_t& menu);
-        using ItemKeywordFunc = bool (MenuFileParser::*)(T5::itemDef_s& item);
-        static const std::unordered_map<std::string, MenuKeywordFunc>& MenuKeywords();
-        static const std::unordered_map<std::string, ItemKeywordFunc>& ItemKeywords();
         void InitMenu(T5::menuDef_t& menu) const;
         bool ParseMenuDef(std::vector<ParsedMenu>& menus);
         static void UpdateMenuPosition(T5::menuDef_t& menu);
