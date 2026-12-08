@@ -199,18 +199,16 @@ bool MenuPrecompiler::ReadSourceToken(ScriptToken& token)
 
         // The conditional blocks a file opened end with it. The game only closes them when it read the whole file,
         // which is not the case when comments were removed from it: then the blocks stay open for the including file.
-        const auto scriptId = CurrentScriptId();
-        if (!m_indents.empty() && m_indents.back().m_script_id == scriptId)
+        if (script.EndOfScript())
         {
-            if (!script.EndOfScript() && m_scripts.size() > 1)
+            while (true)
             {
-                Error("missing #endif. The game leaves the conditional block open after the end of the file because the file contains "
-                      "comments, so it also applies to the file that included it");
-                return false;
-            }
+                auto owns = false;
+                if (!CurrentScriptOwnsLastIndent(owns))
+                    return false;
+                if (!owns)
+                    break;
 
-            while (!m_indents.empty() && m_indents.back().m_script_id == scriptId)
-            {
                 Warning("missing #endif");
                 std::optional<IndentType> type;
                 Skip skip;
@@ -220,6 +218,21 @@ bool MenuPrecompiler::ReadSourceToken(ScriptToken& token)
 
         if (m_scripts.size() <= 1)
             return false;
+
+        const auto scriptId = CurrentScriptId();
+        auto leaked = false;
+        for (auto& indent : m_indents)
+        {
+            if (indent.m_script_id == scriptId && !indent.m_leaked)
+            {
+                indent.m_leaked = true;
+                indent.m_leaked_before_script_id = m_next_script_id;
+                leaked = true;
+            }
+        }
+        if (leaked)
+            Warning("missing #endif. The game leaves the conditional block open after the end of the file because the file contains comments, "
+                    "so it also applies to the file that included it and no #endif can close it anymore");
 
         m_scripts.pop_back();
     }
@@ -623,24 +636,55 @@ bool MenuPrecompiler::ExpandDefineIntoSource(const ScriptToken& defineToken, con
 
 void MenuPrecompiler::PushIndent(const IndentType type, const Skip skip)
 {
-    m_indents.emplace_back(Indent{.m_type = type, .m_skip = skip, .m_script_id = CurrentScriptId()});
+    m_indents.emplace_back(Indent{.m_type = type, .m_skip = skip, .m_script_id = CurrentScriptId(), .m_leaked = false, .m_leaked_before_script_id = 0u});
     if (skip != Skip::NO)
         m_skip++;
 }
 
-void MenuPrecompiler::PopIndent(std::optional<IndentType>& type, Skip& skip)
+bool MenuPrecompiler::CurrentScriptOwnsLastIndent(bool& owns)
+{
+    owns = false;
+    if (m_indents.empty())
+        return true;
+
+    const auto& indent = m_indents.back();
+    const auto scriptId = CurrentScriptId();
+    if (!indent.m_leaked)
+    {
+        owns = indent.m_script_id == scriptId;
+        return true;
+    }
+
+    // The game compares the address of the freed file that opened the block with the address of the current file.
+    // Files that were already read when it was freed cannot have the same address, but later files can.
+    if (scriptId >= indent.m_leaked_before_script_id)
+    {
+        Error("a conditional block that an included file left open reaches the end of a later file or one of its #else, #elif or #endif "
+              "directives. Whether the game closes the block there depends on where it puts the later file in memory");
+        return false;
+    }
+
+    return true;
+}
+
+bool MenuPrecompiler::PopIndent(std::optional<IndentType>& type, Skip& skip)
 {
     // A block can only be closed by the file that opened it
     type.reset();
     skip = Skip::NO;
-    if (m_indents.empty() || m_indents.back().m_script_id != CurrentScriptId())
-        return;
+
+    auto owns = false;
+    if (!CurrentScriptOwnsLastIndent(owns))
+        return false;
+    if (!owns)
+        return true;
 
     type = m_indents.back().m_type;
     skip = m_indents.back().m_skip;
     if (skip != Skip::NO)
         m_skip--;
     m_indents.pop_back();
+    return true;
 }
 
 // =========================================================
@@ -982,7 +1026,8 @@ bool MenuPrecompiler::DirectiveElif()
 {
     std::optional<IndentType> type;
     Skip skip;
-    PopIndent(type, skip);
+    if (!PopIndent(type, skip))
+        return false;
     if (!type || *type == IndentType::ELSE)
     {
         Error("misplaced #elif");
@@ -1006,7 +1051,8 @@ bool MenuPrecompiler::DirectiveElse()
 {
     std::optional<IndentType> type;
     Skip skip;
-    PopIndent(type, skip);
+    if (!PopIndent(type, skip))
+        return false;
     if (!type)
     {
         Error("misplaced #else");
@@ -1027,7 +1073,8 @@ bool MenuPrecompiler::DirectiveEndif()
 {
     std::optional<IndentType> type;
     Skip skip;
-    PopIndent(type, skip);
+    if (!PopIndent(type, skip))
+        return false;
     if (!type)
     {
         Error("misplaced #endif");
