@@ -1,13 +1,16 @@
 #include "AutoSearchPaths.h"
 
+#ifndef OAT_TREYARCH_ONLY
 #include "IW3/AutoSearchPathsIW3.h"
 #include "IW4/AutoSearchPathsIW4.h"
 #include "IW4/InfoString/InfoStringToStructConverter.h"
 #include "IW5/AutoSearchPathsIW5.h"
 #include "QOS/AutoSearchPathsQOS.h"
+#endif
 #include "T4/AutoSearchPathsT4.h"
 #include "T5/AutoSearchPathsT5.h"
 #include "T6/AutoSearchPathsT6.h"
+#include "Utils/Logging/Log.h"
 #include "Utils/StringUtils.h"
 
 #include <algorithm>
@@ -74,10 +77,17 @@ std::vector<std::string> AutoSearchPaths::GetSearchPathsForZonePath(const std::s
 AutoSearchPaths* AutoSearchPaths::GetForGame(GameId gameId)
 {
     static AutoSearchPaths* autoSearchPaths[]{
+#ifndef OAT_TREYARCH_ONLY
         new AutoSearchPathsIW3(),
         new AutoSearchPathsIW4(),
         new AutoSearchPathsIW5(),
         new AutoSearchPathsQOS(),
+#else
+        nullptr,
+        nullptr,
+        nullptr,
+        nullptr,
+#endif
         new AutoSearchPathsT4(),
         new AutoSearchPathsT5(),
         new AutoSearchPathsT6(),

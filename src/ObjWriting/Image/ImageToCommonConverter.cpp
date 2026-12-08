@@ -1,9 +1,11 @@
 #include "ImageToCommonConverter.h"
 
+#ifndef OAT_TREYARCH_ONLY
 #include "Game/IW3/Image/ImageToCommonConverterIW3.h"
 #include "Game/IW4/Image/ImageToCommonConverterIW4.h"
 #include "Game/IW5/Image/ImageToCommonConverterIW5.h"
 #include "Game/QOS/Image/ImageToCommonConverterQOS.h"
+#endif
 #include "Game/T4/Image/ImageToCommonConverterT4.h"
 #include "Game/T5/Image/ImageToCommonConverterT5.h"
 #include "Game/T6/Image/ImageToCommonConverterT6.h"
@@ -15,10 +17,17 @@ namespace image
     ToCommonConverter* ToCommonConverter::GetForGame(const GameId gameId)
     {
         static ToCommonConverter* toCommonConverters[]{
+#ifndef OAT_TREYARCH_ONLY
             new ToCommonConverterIW3(),
             new ToCommonConverterIW4(),
             new ToCommonConverterIW5(),
             new ToCommonConverterQOS(),
+#else
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr,
+#endif
             new ToCommonConverterT4(),
             new ToCommonConverterT5(),
             new ToCommonConverterT6(),

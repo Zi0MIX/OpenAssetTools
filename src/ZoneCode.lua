@@ -394,7 +394,7 @@ function ZoneCode:project()
                     .. ' -g ZoneLoad'
                     .. ' -g ZoneMark'
                     .. ' -g ZoneWrite'
-                    .. ' -g AssetStructTests'
+                    .. ((_OPTIONS["no-tests"] or _OPTIONS["fast"]) and '' or ' -g AssetStructTests')
             }
             buildinputs {
                 path.join(ProjectFolder(), "ZoneCode/Game/%{file.basename}/%{file.basename}_ZoneCode.h"),

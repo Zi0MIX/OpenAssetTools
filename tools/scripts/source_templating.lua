@@ -26,6 +26,9 @@ function useSourceTemplating(projectName)
 
         local gameOptions = string.sub(data, gameOptionsArgsStart, gameOptionsArgsEnd - 1)
         local games = string.explode(gameOptions, ",%s*")
+        if IsGameEnabled then
+            games = table.filter(games, IsGameEnabled)
+        end
 
         files {
             templateFile

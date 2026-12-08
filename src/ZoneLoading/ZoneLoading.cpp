@@ -26,6 +26,10 @@ std::expected<std::unique_ptr<Zone>, std::string> ZoneLoading::LoadZone(const st
     for (auto game = 0u; game < static_cast<unsigned>(GameId::COUNT); game++)
     {
         const auto* factory = IZoneLoaderFactory::GetZoneLoaderFactoryForGame(static_cast<GameId>(game));
+#ifdef OAT_TREYARCH_ONLY
+        if (factory == nullptr)
+            continue;
+#endif
         if (factory->InspectZoneHeader(dataPeeking))
         {
             zoneLoader = factory->CreateLoaderForHeader(dataPeeking, zoneName, std::move(progressCallback));
