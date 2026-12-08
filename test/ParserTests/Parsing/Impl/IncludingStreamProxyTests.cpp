@@ -167,7 +167,7 @@ namespace test::parsing::impl::including_stream_proxy
         DefinesStreamProxy definesProxy(&includingProxy, true);
         definesProxy.AddDefine(DefinesStreamProxy::Define("PC", "1"));
         includingProxy.SetConditionalBlockState(
-            [&definesProxy]
+            [&definesProxy](const ParserLine&)
             {
                 return definesProxy.IsInActiveBlock();
             });

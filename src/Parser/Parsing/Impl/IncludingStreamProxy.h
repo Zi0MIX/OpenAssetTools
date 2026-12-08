@@ -17,7 +17,7 @@ class IncludingStreamProxy final : public AbstractDirectiveStreamProxy
 
     IParserLineStream* const m_stream;
     std::set<std::string> m_included_files;
-    std::function<bool()> m_is_in_active_block;
+    std::function<bool(const ParserLine& line)> m_is_in_active_block;
     bool m_game_precompiler_semantics;
 
     // With game precompiler semantics: the text after include directives, which is read after the included file
@@ -38,9 +38,10 @@ public:
      * Conditional blocks are evaluated by a later proxy (usually \c DefinesStreamProxy) that asks this proxy for lines one by one,
      * so its state always matches the line that is read next.
      * The same callback can also suppress directives of lines that continue a macro definition.
-     * \param isInActiveBlock Returns whether the directives of the next line apply, for example because it is in an active conditional block
+     * \param isInActiveBlock Returns whether the directives of the given line, which is read next, apply, for example because it is in an
+     * active conditional block
      */
-    void SetConditionalBlockState(std::function<bool()> isInActiveBlock);
+    void SetConditionalBlockState(std::function<bool(const ParserLine& line)> isInActiveBlock);
 
     /**
      * \brief Handles directives like the precompiler of the games: text after an include directive is read after the included file

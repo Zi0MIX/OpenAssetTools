@@ -103,6 +103,12 @@ public:
      */
     [[nodiscard]] bool IsInMacroUsage() const;
 
+    /**
+     * \brief With game precompiler semantics, ends the conditional blocks of files that ended before the given line, which is read next.
+     * An earlier proxy calls this before it decides whether the directives of the line apply.
+     */
+    void PrepareForLine(const ParserLine& line);
+
     [[nodiscard]] std::unique_ptr<ISimpleExpression> ParseExpression(std::shared_ptr<std::string> fileName, int lineNumber, std::string expressionString);
 
     ParserLine NextLine() override;
@@ -134,6 +140,7 @@ private:
     [[nodiscard]] bool MatchDirectives(const ParserLine& line);
     [[nodiscard]] bool MatchGamePrecompilerDirective(const ParserLine& line, size_t directiveStartPosition, size_t directiveEndPosition) const;
 
+    void RejectBlockOfOtherFile(const ParserLine& line, size_t position, const char* directive) const;
     void PushBlock(BlockMode mode);
     void PopBlock();
     void TrackFileOfLine(const ParserLine& line);
@@ -180,6 +187,7 @@ private:
     std::stack<BlockMode> m_modes;
     // With game precompiler semantics: the depth of the file of each conditional block in the stack of included files
     std::stack<size_t> m_mode_file_depths;
+    std::stack<bool> m_mode_had_else;
     std::vector<std::string> m_file_stack;
     unsigned m_ignore_depth;
 

@@ -872,7 +872,8 @@ namespace
         MenuTestContext test;
         if (variant == 0)
         {
-            test.m_search_path.AddFileData("ui/list.txt", "{ loadMenu { \"ui/a.menu\" } } /* unterminated");
+            // The unclosed comment hides the end of the loadMenu block
+            test.m_search_path.AddFileData("ui/list.txt", "{ loadMenu { \"ui/a.menu\" /* unterminated } }");
             test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
         }
         else if (variant == 1)
@@ -1023,5 +1024,63 @@ namespace
         REQUIRE(menuList);
         REQUIRE(menuList->Asset()->menuCount == 1);
         CHECK(menuList->Asset()->menus[0]->window.name == "outer"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: An include right after a file with an unclosed conditional block is read", "[t5][menu][assetloader]")
+    {
+        // The conditional block of open.inc ends with it, so the next include of the including file applies
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/open.inc", "#if 0\n");
+        test.m_search_path.AddFileData("ui/valid.inc", "#define MENU_NAME \"valid\"\n");
+        test.m_search_path.AddFileData("ui/two.menu",
+                                       "#include \"ui/open.inc\"\n"
+                                       "#include \"ui/valid.inc\"\n"
+                                       "{ menuDef { name MENU_NAME } }\n");
+
+        const auto* menuList = test.Load("ui/two.menu");
+        REQUIRE(menuList);
+        REQUIRE(menuList->Asset()->menuCount == 1);
+        CHECK(menuList->Asset()->menus[0]->window.name == "valid"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Included files cannot end conditional blocks of the including file", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/endif.inc", "#endif\n");
+        test.m_search_path.AddFileData("ui/misplaced.menu",
+                                       "#if 1\n"
+                                       "#include \"ui/endif.inc\"\n"
+                                       "{ menuDef { name \"misplaced\" } }\n");
+
+        CHECK_FALSE(test.Load("ui/misplaced.menu"));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Menu lists do not read past their closing brace", "[t5][menu][assetloader]")
+    {
+        // Like Com_Parse in UI_LoadMenus_LoadObj, malformed text after the list is never read
+        const std::string tail = GENERATE("} \"stray", "} /* unclosed comment", "}");
+
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/list.txt", "{\n    loadMenu { \"ui/a.menu\" }\n" + tail + "\n");
+        test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+
+        const auto* menuList = test.Load("ui/list.txt");
+        REQUIRE(menuList);
+        REQUIRE(menuList->Asset()->menuCount == 1);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on tokens longer than the game supports", "[t5][menu][assetloader]")
+    {
+        // Like PS_ReadString, PS_ReadName and PS_ReadNumber with their MAX_TOKEN of 1024
+        const auto [menuText, loads] =
+            GENERATE(std::pair<std::string, bool>{"menuDef { name \"" + std::string(1020, 'a') + "\" }", true},
+                     std::pair<std::string, bool>{"menuDef { name \"" + std::string(1021, 'a') + "\" }", false},
+                     std::pair<std::string, bool>{"menuDef { name \"" + std::string(600, 'a') + "\" \"" + std::string(600, 'a') + "\" }", false},
+                     std::pair<std::string, bool>{"menuDef { name " + std::string(1023, 'a') + " }", true},
+                     std::pair<std::string, bool>{"menuDef { name " + std::string(1024, 'a') + " }", false},
+                     std::pair<std::string, bool>{"menuDef { name \"a\" rect " + std::string(1023, '1') + " 0 1 1 }", false});
+
+        MenuTestContext test;
+        CHECK((test.LoadSingleMenu(menuText) != nullptr) == loads);
     }
 } // namespace
