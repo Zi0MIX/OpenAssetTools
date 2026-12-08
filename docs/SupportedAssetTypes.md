@@ -235,43 +235,65 @@ T5 menus and localized strings:
 - Comments are removed before anything else is read, like the game does for menu files, included files and menu lists:
   quotes do not protect a comment (`"http://..."` ends at the `//`), a block comment joins the text around it
   on the same line (`1/* */2` is `12`), keeps its newlines and ends with the file it starts in. A NUL character, where the game stops reading, is an error.
-- Macros are expanded like the game's precompiler, not like a C preprocessor:
-  - Macro arguments are substituted without being expanded first, stringizing joins the tokens of an argument without
-    whitespace, and the result of an expansion is read again together with the text that follows it.
-  - Names inside of numbers (read like the game reads them, so `0x1F` is `0x1` followed by `F`) and inside of single
-    quotes are not expanded. Substituted arguments and expansions stay separate tokens from the text around them.
+- Menu files are read by a port of the game's token based lexer and precompiler, not by a C preprocessor. Every error the
+  game's precompiler reports is an error, as is anything that makes the game stop reading or that it handles with
+  undefined results. Reading stops at the first error, like in the game. Warnings of the game's precompiler are warnings.
+- Tokens are read like the game reads them:
+  - Strings that only whitespace separates are one string, also across lines (`"a"` followed by `"b"` on the next line
+    is `"ab"`). Strings from macro expansions are concatenated with strings that follow them as well. Literals in
+    single quotes are only concatenated with literals in the same file text.
+  - Numbers are read like the game reads them: hexadecimal numbers take lower case digits and `A` as their only upper
+    case digit, so `0x1F` is `0x1` followed by the name `F`.
+  - Control characters and bytes outside of ASCII are whitespace. Characters that start no token, such as `` ` `` and
+    `@`, are errors.
+  - Strings longer than 1020 characters (including strings concatenated with them), names of 1024 characters or more
+    and numbers of 1023 characters or more are errors.
+- Macros are expanded like the game's precompiler:
+  - Macro arguments are substituted without being expanded first and without running directives, stringizing joins the
+    tokens of an argument without whitespace, and the result of an expansion is read again together with the text that
+    follows it.
   - `##` merges a name with a name or a number and a string with a string. Other merges fail in the game and are errors.
     Like the game, a number loses its `l` and `u` suffixes when it is merged (`mode##1u` is `mode1`).
   - The parameters of a macro may start on a later line. Only parentheses nest inside of them. A macro defined with
-    empty parentheses takes no parameters. Too many parameters are an error, too few a warning (the missing ones are
-    empty), and a macro with parameters used without any, parameters that are not closed before the end of the file and
-    two parameters of the same name are errors.
-  - A `\` inside of a macro definition always continues it and is dropped. The line following an included file whose
-    last line ends with `\` continues that definition even when it is an `#include`, and a `//` comment ending with `\`
-    does not continue on the next line.
-  - The game concatenates literals in single quotes that follow each other in a file, but keeps a literal from a macro
-    expansion apart from a literal next to it. An expansion that starts or ends with a literal next to another literal is
-    therefore not supported and is an error.
-- Precompiler directives behave like the game's. Whitespace may follow the `#` and a directive name ends where a name
-  ends (`#if(1)`). Conditional blocks end with the file they start in (a missing `#endif` is a warning), and `#elif`,
-  `#else` and `#endif` for a block of another file, `#else` after `#else` and `#elif` after `#else` are errors.
-  `#pragma` is ignored with a warning, like the game. `#error` in an active block, `#line`, `#eval`, `#evalfloat`, unknown
-  directives and a directive expanded from a macro fail in the game and are errors. The game runs a directive after the
-  text before it on the same line; that is not supported and is an error. Text after an `#include` on the same line (such
-  as the `;` that many menus end includes with) is read after the included file, like the game.
-- Conditions of `#if` and `#elif` are evaluated with integer values like the game (`#if 0.5` is false, `0b10` is 2) and
-  `defined NAME` works without parentheses. A name that is not a macro, strings and literals cannot be evaluated by the game
-  and are errors. The game has its own interpretation of the conditional operator `?:`, which no menu uses, so it is not
-  supported in conditions and is an error.
-- Like the game, strings longer than 1020 characters (including strings concatenated with them), names of 1024
-  characters or more and numbers of 1023 characters or more are errors.
-- Include paths may use either slash and repeated separators count as one. Expressions from included files keep the
-  path with single backslashes for debugging, like the game's. A file that includes itself, a macro that refers to itself
-  (the game removes the reference with an error) and macros that keep expanding into each other (the game hangs) are
-  errors.
+    empty parentheses takes no parameters, and a `(` after whitespace starts the value instead of a parameter list.
+    More than 128 arguments, too many arguments, a macro with parameters used without any, arguments that are not closed before
+    the end of the file and two parameters of the same name are errors. Too few arguments are a warning (the missing
+    ones are empty). A redefinition is a warning.
+  - A definition ends with its line. A `\` continues it on the next line and is dropped, and a `//` comment ending with
+    `\` does not continue it. A definition on the last line of an included file continues with the rest of the line of
+    the `#include`, and a definition that ends with a string also takes a string at the start of the next line (and the
+    rest of that line), because the game reads both as one string.
+  - A macro that refers to itself (the game removes the reference with an error) and macros that keep expanding into
+    each other (the game never finishes reading) are errors.
+- Precompiler directives are run wherever the game finds a `#` or `$`, also in the middle of a line and in macro
+  expansions. Whitespace may follow the `#` and a directive name ends where a name ends (`#if(1)`). A `#` or `$` at the
+  end of a line and unknown directives are errors.
+  - Text after an `#include` on the same line (such as the `;` that many menus end includes with) is read after the
+    included file.
+  - `#pragma` is ignored with a warning, also in skipped blocks. `#error` in an active block is an error, and `#line`
+    is an error everywhere.
+  - `#eval` and `#evalfloat` produce a number whose value the game never sets, so they are errors outside of skipped
+    blocks. In skipped blocks their expression is still evaluated, like the game does, and has to be valid.
+  - `$evalint(...)` and `$evalfloat(...)` are replaced with the value of their expression. Like the game, a negative
+    value ends up positive, because the game writes it as a minus sign followed by a number that keeps the negative value.
+- Conditional blocks:
+  - `#elif`, `#else` and `#endif` only close a block of their own file. Without an open block of their own file, and
+    `#elif` or `#else` after `#else`, they are errors.
+  - Blocks a file leaves open end with the file with a warning, but only when the file has no comments: the game only
+    closes them when it read the file up to its original length, which it no longer has once comments are removed.
+    Otherwise the blocks stay open for the including file with a warning, and nothing can close them anymore.
+    When such a block reaches the end of a later file or one of its `#elif`, `#else` and `#endif` directives, what the
+    game does depends on where it puts that file in memory, so that is an error.
+- Conditions of `#if`, `#elif` and `$eval...` are evaluated like the game evaluates them, with integer values for
+  `#if` and `#elif` (`#if 0.5` is false, `0b10` is 2), its own reading of the conditional operator `?:`, and
+  `defined NAME` with or without parentheses. A name that is not a macro, strings, literals, division by zero and
+  dividing the smallest integer by -1 (which crashes the game) are errors.
+- Include paths are either quoted or between `<` and `>`, may use either slash, and repeated separators count as one.
+  Expressions from included files keep the path with single backslashes for debugging, like the game's. Paths longer
+  than the 63 characters the game supports, files that cannot be found and a file that includes itself are errors.
 - Unlike the game, which skips what it cannot load, the compiler reports an error for problems the game would hide at
   runtime: a menu file of a menu list that cannot be found, a material that cannot be found, a parse error inside of a
-  `menuDef`, the precompiler directives `$evalint` and `$evalfloat` (which no menu uses), visibility bits outside of 0 to 63,
+  `menuDef`, visibility bits outside of 0 to 63,
   list boxes that need more than 16 MiB of rows, a menu list file of 32 KiB or more and a menu list with more than 512
   menus. Like the game, the 512 menus count every menu parsed, including menus with the name of an earlier one.
 - Problems the game deliberately tolerates are warnings: a `visible when` expression that cannot be compiled (the game uses
