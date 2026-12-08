@@ -141,6 +141,7 @@ private:
     [[nodiscard]] bool MatchGamePrecompilerDirective(const ParserLine& line, size_t directiveStartPosition, size_t directiveEndPosition) const;
 
     void RejectBlockOfOtherFile(const ParserLine& line, size_t position, const char* directive) const;
+    static void SavePosition(const ParserLine& line, size_t position, std::shared_ptr<std::string>& file, TokenPos& pos);
     void PushBlock(BlockMode mode);
     void PopBlock();
     void TrackFileOfLine(const ParserLine& line);
@@ -201,5 +202,8 @@ private:
     const Define* m_current_macro;
     MacroParameterState m_multi_line_macro_parameters;
     bool m_waiting_for_macro_parameters;
+    std::shared_ptr<std::string> m_waiting_macro_file;
     TokenPos m_waiting_macro_pos;
+    std::shared_ptr<std::string> m_define_file;
+    TokenPos m_define_pos;
 };

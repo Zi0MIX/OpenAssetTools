@@ -234,7 +234,7 @@ T5 menus and localized strings:
   `menuDef_t` for each menu in it. Rows of the Mod Tools' `menufile` type become `menulist` rows.
 - Comments are removed before anything else is read, like the game does for menu files, included files and menu lists:
   quotes do not protect a comment (`"http://..."` ends at the `//`), a block comment joins the text around it
-  (`1/* */2` is `12`) and ends with the file it starts in. A NUL character, where the game stops reading, is an error.
+  on the same line (`1/* */2` is `12`), keeps its newlines and ends with the file it starts in. A NUL character, where the game stops reading, is an error.
 - Macros are expanded like the game's precompiler, not like a C preprocessor:
   - Macro arguments are substituted without being expanded first, stringizing joins the tokens of an argument without
     whitespace, and the result of an expansion is read again together with the text that follows it.

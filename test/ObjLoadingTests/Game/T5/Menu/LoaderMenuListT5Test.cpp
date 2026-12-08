@@ -1083,4 +1083,54 @@ namespace
         MenuTestContext test;
         CHECK((test.LoadSingleMenu(menuText) != nullptr) == loads);
     }
+
+    TEST_CASE("LoaderMenuListT5: Text after includes is read in order even when it includes again", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/c.inc", "{ menuDef { name \"from_c\" } }\n");
+        test.m_search_path.AddFileData("ui/b.inc", "#include \"ui/c.inc\" { menuDef { name \"from_b\" } }\n");
+        test.m_search_path.AddFileData("ui/d.inc", "#define D_NAME \"from_d\"\n");
+        test.m_search_path.AddFileData("ui/e.inc", "#define E_NAME \"from_e\"\n");
+        test.m_search_path.AddFileData("ui/nested.menu",
+                                       "#include \"ui/b.inc\" { menuDef { name \"from_a\" } }\n"
+                                       "#include \"ui/d.inc\" #include \"ui/e.inc\"\n"
+                                       "{ menuDef { name D_NAME } menuDef { name E_NAME } }");
+
+        const auto* menuList = test.Load("ui/nested.menu");
+        REQUIRE(menuList);
+        REQUIRE(menuList->Asset()->menuCount == 5);
+        CHECK(menuList->Asset()->menus[0]->window.name == "from_c"s);
+        CHECK(menuList->Asset()->menus[1]->window.name == "from_b"s);
+        CHECK(menuList->Asset()->menus[2]->window.name == "from_a"s);
+        CHECK(menuList->Asset()->menus[3]->window.name == "from_d"s);
+        CHECK(menuList->Asset()->menus[4]->window.name == "from_e"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on definitions and macro usages that the end of the file cuts off", "[t5][menu][assetloader]")
+    {
+        // The files do not end with a newline, so the input ends right after the last line
+        const auto [menuText, includeText] =
+            GENERATE(std::pair<std::string, std::string>{"#define F(x) x\nmenuDef { name \"ok\" }\nF(1", ""},
+                     std::pair<std::string, std::string>{"#define F(x) x\nmenuDef { name \"ok\" }\nF", ""},
+                     std::pair<std::string, std::string>{"menuDef { name \"ok\" }\n#define F(a \\", ""},
+                     std::pair<std::string, std::string>{"menuDef { name \"ok\" }\n#define SELF SELF \\", ""},
+                     std::pair<std::string, std::string>{"#include \"ui/f.inc\" menuDef { name \"ok\" } F", "#define F(x) x\n"});
+
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/f.inc", includeText);
+        test.m_search_path.AddFileData("ui/cut.menu", "{\n" + menuText);
+        CHECK_FALSE(test.Load("ui/cut.menu"));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Block comments of menu lists keep their newlines", "[t5][menu][assetloader]")
+    {
+        // Like Com_Compress, "load/*\n*/Menu" stays two tokens, so nothing is loaded
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/list.txt", "{\n    load/*\n*/Menu { \"ui/a.menu\" }\n}\n");
+        test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+
+        const auto* menuList = test.Load("ui/list.txt");
+        REQUIRE(menuList);
+        CHECK(menuList->Asset()->menuCount == 0);
+    }
 } // namespace

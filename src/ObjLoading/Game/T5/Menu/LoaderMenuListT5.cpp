@@ -173,6 +173,10 @@ namespace
                     break;
                 }
 
+                // Com_Compress keeps the newlines of a block comment, so the text around it is only joined on the same line
+                text.append(static_cast<size_t>(std::count(
+                                rawText.begin() + static_cast<std::ptrdiff_t>(pos), rawText.begin() + static_cast<std::ptrdiff_t>(commentEnd), '\n')),
+                            '\n');
                 pos = commentEnd + 2;
                 continue;
             }

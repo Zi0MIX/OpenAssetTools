@@ -182,13 +182,24 @@ ParserLine IncludingStreamProxy::NextLine()
                                            return *textAfterInclude.m_filename == *line.m_filename;
                                        })))
         {
-            m_next_line = std::move(line);
+            // The end of the input is read again from the stream
+            if (!line.IsEof())
+                m_next_line = std::move(line);
             line = std::move(m_text_after_includes.back());
             m_text_after_includes.pop_back();
         }
 
+        const auto textAfterIncludesBefore = m_text_after_includes.size();
         if (!MatchDirectives(line))
             return line;
+
+        // The text after an include can include another file. The line that was read ahead belongs after that file
+        // and after the rest of the text, so it waits with the text after the includes.
+        if (m_next_line)
+        {
+            m_text_after_includes.insert(m_text_after_includes.begin() + static_cast<std::ptrdiff_t>(textAfterIncludesBefore), std::move(*m_next_line));
+            m_next_line.reset();
+        }
 
         // In game mode only an include directive matches. Passing on its emptied line before the lines of the included file
         // lets the following streams tell the included file apart from the file that included it.
@@ -217,5 +228,5 @@ bool IncludingStreamProxy::IsOpen() const
 
 bool IncludingStreamProxy::Eof() const
 {
-    return m_stream->Eof();
+    return m_stream->Eof() && m_text_after_includes.empty() && !m_next_line;
 }

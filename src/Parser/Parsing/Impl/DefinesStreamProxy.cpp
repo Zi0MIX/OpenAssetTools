@@ -665,7 +665,7 @@ void DefinesStreamProxy::ContinueDefine(const ParserLine& line, const size_t cur
             // The game removes the reference with an error (PC_Directive_define), the macro would differ from what its text says
             if (ContainsNameToken(m_current_define.m_value, m_current_define.m_name))
             {
-                throw ParsingException(CreatePos(line, currentPos),
+                throw ParsingException(m_define_pos,
                                        std::format("Macro \"{}\" refers to itself, the game removes the reference with an error", m_current_define.m_name));
             }
         }
@@ -768,6 +768,7 @@ bool DefinesStreamProxy::MatchDefineDirective(const ParserLine& line, const size
     SkipWhitespace(line, currentPos);
 
     m_in_define = true;
+    SavePosition(line, nameStartPos, m_define_file, m_define_pos);
     m_current_define = Define(name, std::string(), m_current_define_parameterized);
     m_current_define_value.str(std::string());
 
@@ -1954,7 +1955,7 @@ void DefinesStreamProxy::ProcessMacrosLikeGamePrecompiler(ParserLine& line, cons
 
                 m_current_macro = macro;
                 m_waiting_for_macro_parameters = true;
-                m_waiting_macro_pos = CreatePos(line, defineStart);
+                SavePosition(line, defineStart, m_waiting_macro_file, m_waiting_macro_pos);
                 line.m_line.erase(defineStart);
                 return;
             }
@@ -1963,7 +1964,7 @@ void DefinesStreamProxy::ProcessMacrosLikeGamePrecompiler(ParserLine& line, cons
             {
                 // The parameters continue on the next line, the macro is expanded there
                 m_current_macro = macro;
-                m_waiting_macro_pos = CreatePos(line, defineStart);
+                SavePosition(line, defineStart, m_waiting_macro_file, m_waiting_macro_pos);
                 line.m_line.erase(defineStart);
                 return;
             }
@@ -2101,6 +2102,10 @@ ParserLine DefinesStreamProxy::NextLine()
         {
             auto currentPos = 0uz;
 
+            // Like PC_Directive_define, the parameters of a definition must be closed before the end of the input
+            if (line.IsEof() && m_parameter_state != ParameterState::NOT_IN_PARAMETERS)
+                throw ParsingException(m_define_pos, std::format("Parameters of the definition of macro \"{}\" are not closed", m_current_define.m_name));
+
             if (m_parameter_state != ParameterState::NOT_IN_PARAMETERS)
             {
                 ContinueParameters(line, currentPos);
@@ -2161,5 +2166,17 @@ bool DefinesStreamProxy::IsOpen() const
 
 bool DefinesStreamProxy::Eof() const
 {
+    // With game precompiler semantics the end of the input still has to be read to complete or reject an unfinished
+    // definition or macro usage and to end the conditional blocks of the last file
+    if (m_game_precompiler_semantics && (m_in_define || IsInMacroUsage() || !m_modes.empty()))
+        return false;
+
     return m_stream->Eof();
+}
+
+void DefinesStreamProxy::SavePosition(const ParserLine& line, const size_t position, std::shared_ptr<std::string>& file, TokenPos& pos)
+{
+    // A position refers to the name of its file, which must outlive the line
+    file = line.m_filename;
+    pos = file ? TokenPos(*file, line.m_line_number, position + 1) : TokenPos();
 }

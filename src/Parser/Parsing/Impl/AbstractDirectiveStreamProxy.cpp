@@ -4,6 +4,10 @@
 
 TokenPos AbstractDirectiveStreamProxy::CreatePos(const ParserLine& line, const size_t position)
 {
+    // The end of the input does not belong to a file
+    if (!line.m_filename)
+        return TokenPos();
+
     return TokenPos(*line.m_filename, line.m_line_number, static_cast<int>(position + 1));
 }
 
