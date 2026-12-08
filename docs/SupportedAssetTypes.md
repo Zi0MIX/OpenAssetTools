@@ -341,7 +341,8 @@ T5 menus and localized strings:
   Expressions from included files keep the path with single backslashes for debugging, like the game's. Paths longer
   than the 63 characters the game supports, files that cannot be found and a file that includes itself are errors.
   The same length limit applies to the paths of menu files.
-- Included files, menu files of menu lists and `textfile` files are opened with the name the game's file system opens
+- Menu lists and menu files of the zone, included files, menu files of menu lists and `textfile` files are opened with
+  the name the game's file system opens
   (`FS_SanitizeFilename`): leading separators are skipped (`/ui/a.menu` is `ui/a.menu`), repeated separators count as
   one and a dot before a separator or at the end is dropped. A name with `..` or `::` is never found, like in the game,
   and neither is a name with a drive (`C:/...`), because the game only opens files below its own folder.
@@ -359,8 +360,8 @@ T5 menus and localized strings:
 - Localized strings can also be loaded from `localizedstrings/<name>.str` without a language folder. The Linker option
   `--localize-prefix-keys` prefixes the keys of a localize file with its upper case name (`MOD` for `mod.str`) like the Mod
   Tools do, for `.str` files that contain the keys without their prefix.
-- Like StringEd, `NOTES` and `FLAGS` lines of a reference are ignored, language names have no case (`LANG_english`) and a
-  value before the first `REFERENCE` is an error.
+- Like StringEd, `NOTES` and `FLAGS` lines of a reference are ignored with whatever follows them, the `LANG_` keyword and
+  language names have no case (`lang_English`) and a value before the first `REFERENCE` is an error.
 - By default a reference takes its value for the language of the zone, and values for other languages are ignored. The
   Linker option `--localize-mod-tools` reads localize files like the Mod Tools linker instead: it implies
   `--localize-prefix-keys`, and every reference takes its last value whatever language it is given for, so a misspelled

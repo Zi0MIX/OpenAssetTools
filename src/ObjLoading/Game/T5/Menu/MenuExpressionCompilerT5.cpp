@@ -1,5 +1,6 @@
 #include "MenuExpressionCompilerT5.h"
 
+#include "Game/T5/Menu/MenuScriptT5.h"
 #include "Game/T5/MenuConstantsT5.h"
 #include "Utils/StringUtils.h"
 
@@ -485,7 +486,7 @@ bool MenuExpressionCompiler::Compile(const std::string& text, ExpressionStatemen
             {
             case ExpressionTokenType::NUMBER:
             {
-                const auto floatValue = static_cast<float>(std::strtod(token.m_value.c_str(), nullptr));
+                const auto floatValue = menu::t5::NarrowToFloat(std::strtod(token.m_value.c_str(), nullptr));
                 const auto intValue = AsciiToInt(token.m_value.c_str());
                 if (floatValue == static_cast<float>(intValue))
                 {

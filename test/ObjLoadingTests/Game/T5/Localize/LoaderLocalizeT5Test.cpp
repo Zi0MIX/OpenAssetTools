@@ -128,6 +128,12 @@ namespace
                                "FLAGS LEGACY\n"
                                "LANG_english \"Yes\"\n"
                                "\n"
+                               "REFERENCE NO\n"
+                               "NOTES Do not translate, it's a key (keep it short).\n"
+                               "FLAGS 0\n"
+                               "NOTES\n"
+                               "lang_English \"No\"\n"
+                               "\n"
                                "ENDMARKER\n");
 
         Zone zone("MockZone", 0, GameId::T5, GamePlatform::PC);
@@ -142,6 +148,7 @@ namespace
         REQUIRE(loader->CreateAsset("mod", context).HasBeenSuccessful());
 
         CHECK(GetLocalizedValue(zone, "YES") == "Yes"s);
+        CHECK(GetLocalizedValue(zone, "NO") == "No"s);
     }
 
     TEST_CASE("LoaderLocalizeT5: Fails on values before the first reference", "[t5][localize][assetloader]")

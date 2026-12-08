@@ -1440,6 +1440,24 @@ namespace
         CHECK_FALSE(failing.Load("ui/list.txt"));
     }
 
+    TEST_CASE("LoaderMenuListT5: Menu lists and menu files of the zone are opened like the game's file system opens them", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/list.txt", "{ loadMenu { \"ui/a.menu\" } }");
+        test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+        test.m_search_path.AddFileData("ui/direct.menu", "{ menuDef { name \"direct\" } }");
+
+        const auto* menuList = test.Load("/ui/list.txt");
+        REQUIRE(menuList);
+        REQUIRE(menuList->Asset()->menuCount == 1);
+        CHECK(menuList->Asset()->menus[0]->window.name == "a"s);
+
+        const auto* direct = test.Load("/ui/direct.menu");
+        REQUIRE(direct);
+        REQUIRE(direct->Asset()->menuCount == 1);
+        CHECK(direct->Asset()->menus[0]->window.name == "direct"s);
+    }
+
     TEST_CASE("LoaderMenuListT5: Menu lists read tokens like Com_Parse", "[t5][menu][assetloader]")
     {
         // Strings unescape \" and \\, and tokens without quotes end only at white space
