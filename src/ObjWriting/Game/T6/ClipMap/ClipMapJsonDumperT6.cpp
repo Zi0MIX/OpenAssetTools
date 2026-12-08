@@ -1,6 +1,7 @@
 #include "ClipMapJsonDumperT6.h"
 
 #include <array>
+#include <cmath>
 #include <format>
 #include <iomanip>
 #include <nlohmann/json.hpp>
@@ -37,6 +38,14 @@ namespace
             jRoot["planes"] = DumpPlanes();
             jRoot["materials"] = DumpMaterials();
             jRoot["brushes"] = DumpBrushes();
+            jRoot["staticModels"] = DumpStaticModels();
+
+            jRoot["verts"] = DumpVerts();
+            jRoot["triIndices"] = DumpTriIndices();
+            jRoot["triEdgeWalkable"] = DumpTriEdgeWalkable();
+            jRoot["uinds"] = DumpUinds();
+            jRoot["partitions"] = DumpPartitions();
+            jRoot["aabbTrees"] = DumpAabbTrees();
 
             return jRoot;
         }
@@ -167,6 +176,162 @@ namespace
                 jBrushes.emplace_back(DumpBrush(m_info.brushes[i]));
 
             return jBrushes;
+        }
+
+        [[nodiscard]] static json DumpStaticModel(const cStaticModel_s& staticModel)
+        {
+            const char* modelName = staticModel.xmodel && staticModel.xmodel->name ? staticModel.xmodel->name : "";
+            if (modelName[0] == ',')
+                modelName++;
+
+            json jStaticModel{
+                {"model",         modelName                                },
+                {"contents",      staticModel.contents                     },
+                {"origin",        Vec3ToJson(staticModel.origin)           },
+                {"invScaledAxis",
+                 json::array({Vec3ToJson(staticModel.invScaledAxis[0]),
+                              Vec3ToJson(staticModel.invScaledAxis[1]),
+                              Vec3ToJson(staticModel.invScaledAxis[2])})   },
+                {"absmin",        Vec3ToJson(staticModel.absmin)           },
+                {"absmax",        Vec3ToJson(staticModel.absmax)           },
+            };
+
+            // The game stores each axis divided by the model's scale
+            const auto& axis0 = staticModel.invScaledAxis[0];
+            const auto invScale = std::sqrt(axis0.x * axis0.x + axis0.y * axis0.y + axis0.z * axis0.z);
+            if (invScale > 0.0f)
+            {
+                const auto scale = 1.0f / invScale;
+                auto jAxis = json::array();
+                for (const auto& row : staticModel.invScaledAxis)
+                    jAxis.push_back(json::array({row.x * scale, row.y * scale, row.z * scale}));
+
+                jStaticModel["scale"] = scale;
+                jStaticModel["axis"] = std::move(jAxis);
+            }
+
+            return jStaticModel;
+        }
+
+        [[nodiscard]] json DumpStaticModels() const
+        {
+            auto jStaticModels = json::array();
+            if (!m_clip_map.staticModelList)
+                return jStaticModels;
+
+            for (auto i = 0u; i < m_clip_map.numStaticModels; i++)
+                jStaticModels.emplace_back(DumpStaticModel(m_clip_map.staticModelList[i]));
+
+            return jStaticModels;
+        }
+
+        [[nodiscard]] json DumpVerts() const
+        {
+            auto jVerts = json::array();
+            if (!m_clip_map.verts)
+                return jVerts;
+
+            for (auto i = 0u; i < m_clip_map.vertCount; i++)
+                jVerts.emplace_back(Vec3ToJson(m_clip_map.verts[i]));
+
+            return jVerts;
+        }
+
+        [[nodiscard]] json DumpTriIndices() const
+        {
+            auto jTriIndices = json::array();
+            if (!m_clip_map.triIndices)
+                return jTriIndices;
+
+            for (auto i = 0; i < m_clip_map.triCount; i++)
+            {
+                const auto& tri = m_clip_map.triIndices[i];
+                jTriIndices.push_back(json::array({tri[0], tri[1], tri[2]}));
+            }
+
+            return jTriIndices;
+        }
+
+        [[nodiscard]] json DumpTriEdgeWalkable() const
+        {
+            // One bit per edge: edge e of triangle t is bit 3 * t + e (CM_TriEdgeIsWalkable)
+            auto jWalkable = json::array();
+            if (!m_clip_map.triEdgeIsWalkable)
+                return jWalkable;
+
+            const auto* bits = reinterpret_cast<const unsigned char*>(m_clip_map.triEdgeIsWalkable);
+            for (auto tri = 0; tri < m_clip_map.triCount; tri++)
+            {
+                auto jTri = json::array();
+                for (auto edge = 0; edge < 3; edge++)
+                {
+                    const auto bit = static_cast<unsigned>(3 * tri + edge);
+                    jTri.push_back((bits[bit >> 3] & (1u << (bit & 7u))) != 0 ? 1 : 0);
+                }
+                jWalkable.emplace_back(std::move(jTri));
+            }
+
+            return jWalkable;
+        }
+
+        [[nodiscard]] json DumpUinds() const
+        {
+            auto jUinds = json::array();
+            if (!m_info.uinds)
+                return jUinds;
+
+            for (auto i = 0u; i < m_info.nuinds; i++)
+                jUinds.push_back(m_info.uinds[i]);
+
+            return jUinds;
+        }
+
+        [[nodiscard]] json DumpPartitions() const
+        {
+            auto jPartitions = json::array();
+            if (!m_clip_map.partitions)
+                return jPartitions;
+
+            for (auto i = 0; i < m_clip_map.partitionCount; i++)
+            {
+                const auto& partition = m_clip_map.partitions[i];
+                jPartitions.push_back({
+                    {"triCount", static_cast<int>(static_cast<unsigned char>(partition.triCount))},
+                    {"firstTri", partition.firstTri                                              },
+                    {"nuinds",   partition.nuinds                                                },
+                    {"fuind",    partition.fuind                                                 },
+                });
+            }
+
+            return jPartitions;
+        }
+
+        [[nodiscard]] json DumpAabbTrees() const
+        {
+            auto jAabbTrees = json::array();
+            if (!m_clip_map.aabbTrees)
+                return jAabbTrees;
+
+            for (auto i = 0; i < m_clip_map.aabbTreeCount; i++)
+            {
+                const auto& tree = m_clip_map.aabbTrees[i];
+                json jTree{
+                    {"origin",        Vec3ToJson(tree.origin)  },
+                    {"halfSize",      Vec3ToJson(tree.halfSize)},
+                    {"materialIndex", tree.materialIndex       },
+                    {"childCount",    tree.childCount          },
+                };
+
+                // Nodes with children point at their first child, leafs at a collision partition
+                if (tree.childCount > 0)
+                    jTree["firstChildIndex"] = tree.u.firstChildIndex;
+                else
+                    jTree["partitionIndex"] = tree.u.partitionIndex;
+
+                jAabbTrees.emplace_back(std::move(jTree));
+            }
+
+            return jAabbTrees;
         }
 
         const clipMap_t& m_clip_map;

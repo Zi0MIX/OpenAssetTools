@@ -7,6 +7,7 @@
 #include "Utils/MemoryManager.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <cstring>
 #include <nlohmann/json.hpp>
 #include <string>
 
@@ -264,5 +265,131 @@ namespace
 
         REQUIRE(result.at("materials").size() == 1);
         REQUIRE(result.at("materials").at(0).at("name") == "inline_material");
+    }
+    TEST_CASE("ClipMapJsonDumperT6: Dumps static models", "[t6][clipmap][assetdumper]")
+    {
+        MemoryManager memory;
+        auto* clipMap = GivenEmptyClipMap("maps/mp/mp_test.d3dbsp", memory);
+
+        auto* xmodel = memory.Alloc<XModel>();
+        xmodel->name = ",p6_crate_wood";
+
+        clipMap->numStaticModels = 1;
+        clipMap->staticModelList = memory.Alloc<cStaticModel_s>(1);
+        auto& staticModel = clipMap->staticModelList[0];
+        staticModel.xmodel = xmodel;
+        staticModel.contents = 1;
+        SetVec3(staticModel.origin, 100.0f, 200.0f, 8.0f);
+        // Rotated 90 degrees around z and scaled by 2: the game stores the axis divided by the scale
+        SetVec3(staticModel.invScaledAxis[0], 0.0f, 0.5f, 0.0f);
+        SetVec3(staticModel.invScaledAxis[1], -0.5f, 0.0f, 0.0f);
+        SetVec3(staticModel.invScaledAxis[2], 0.0f, 0.0f, 0.5f);
+        SetVec3(staticModel.absmin, 80.0f, 180.0f, 8.0f);
+        SetVec3(staticModel.absmax, 120.0f, 220.0f, 48.0f);
+
+        const auto result = DumpClipMapJson(clipMap);
+
+        const auto expected = nlohmann::json::parse(R"JSON(
+[
+    {
+        "model": "p6_crate_wood",
+        "contents": 1,
+        "origin": [100.0, 200.0, 8.0],
+        "invScaledAxis": [[0.0, 0.5, 0.0], [-0.5, 0.0, 0.0], [0.0, 0.0, 0.5]],
+        "scale": 2.0,
+        "axis": [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        "absmin": [80.0, 180.0, 8.0],
+        "absmax": [120.0, 220.0, 48.0]
+    }
+]
+)JSON");
+
+        REQUIRE(result.at("staticModels").dump(4) == expected.dump(4));
+    }
+
+    TEST_CASE("ClipMapJsonDumperT6: Dumps triangle collision with walkable edges", "[t6][clipmap][assetdumper]")
+    {
+        MemoryManager memory;
+        auto* clipMap = GivenEmptyClipMap("maps/mp/mp_test.d3dbsp", memory);
+
+        clipMap->vertCount = 4;
+        clipMap->verts = memory.Alloc<vec3_t>(4);
+        SetVec3(clipMap->verts[0], 0.0f, 0.0f, 0.0f);
+        SetVec3(clipMap->verts[1], 64.0f, 0.0f, 0.0f);
+        SetVec3(clipMap->verts[2], 64.0f, 64.0f, 4.0f);
+        SetVec3(clipMap->verts[3], 0.0f, 64.0f, 4.0f);
+
+        clipMap->triCount = 3;
+        clipMap->triIndices = reinterpret_cast<uint16_t(*)[3]>(memory.Alloc<uint16_t>(3 * 3));
+        const uint16_t indices[3][3]{
+            {0, 1, 2},
+            {0, 2, 3},
+            {3, 2, 1},
+        };
+        std::memcpy(clipMap->triIndices, indices, sizeof(indices));
+
+        // One bit per edge, edge e of triangle t is bit 3 * t + e; padded to 4 bytes
+        // Walkable edges here: tri 0 edge 0 (bit 0), tri 1 edge 1 (bit 4), tri 2 edge 2 (bit 8)
+        clipMap->triEdgeIsWalkable = memory.Alloc<char>(4);
+        clipMap->triEdgeIsWalkable[0] = 0x11;
+        clipMap->triEdgeIsWalkable[1] = 0x01;
+
+        const auto result = DumpClipMapJson(clipMap);
+
+        REQUIRE(result.at("verts").dump() == "[[0.0,0.0,0.0],[64.0,0.0,0.0],[64.0,64.0,4.0],[0.0,64.0,4.0]]");
+        REQUIRE(result.at("triIndices").dump() == "[[0,1,2],[0,2,3],[3,2,1]]");
+        REQUIRE(result.at("triEdgeWalkable").dump() == "[[1,0,0],[0,1,0],[0,0,1]]");
+    }
+
+    TEST_CASE("ClipMapJsonDumperT6: Dumps collision partitions and aabb trees", "[t6][clipmap][assetdumper]")
+    {
+        MemoryManager memory;
+        auto* clipMap = GivenEmptyClipMap("maps/mp/mp_test.d3dbsp", memory);
+
+        clipMap->info.nuinds = 3;
+        clipMap->info.uinds = memory.Alloc<uint16_t>(3);
+        clipMap->info.uinds[0] = 3;
+        clipMap->info.uinds[1] = 1;
+        clipMap->info.uinds[2] = 2;
+
+        clipMap->partitionCount = 1;
+        clipMap->partitions = memory.Alloc<CollisionPartition>(1);
+        clipMap->partitions[0].triCount = 2;
+        clipMap->partitions[0].firstTri = 5;
+        clipMap->partitions[0].nuinds = 3;
+        clipMap->partitions[0].fuind = 0;
+
+        clipMap->aabbTreeCount = 2;
+        clipMap->aabbTrees = memory.Alloc<CollisionAabbTree>(2);
+        auto& parent = clipMap->aabbTrees[0];
+        SetVec3(parent.origin, 0.0f, 0.0f, 16.0f);
+        SetVec3(parent.halfSize, 64.0f, 64.0f, 16.0f);
+        parent.materialIndex = 0;
+        parent.childCount = 1;
+        parent.u.firstChildIndex = 1;
+        auto& leaf = clipMap->aabbTrees[1];
+        SetVec3(leaf.origin, 8.0f, 8.0f, 16.0f);
+        SetVec3(leaf.halfSize, 8.0f, 8.0f, 4.0f);
+        leaf.materialIndex = 2;
+        leaf.childCount = 0;
+        leaf.u.partitionIndex = 0;
+
+        const auto result = DumpClipMapJson(clipMap);
+
+        const auto expectedPartitions = nlohmann::json::parse(R"JSON(
+[
+    { "triCount": 2, "firstTri": 5, "nuinds": 3, "fuind": 0 }
+]
+)JSON");
+        const auto expectedAabbTrees = nlohmann::json::parse(R"JSON(
+[
+    { "origin": [0.0, 0.0, 16.0], "halfSize": [64.0, 64.0, 16.0], "materialIndex": 0, "childCount": 1, "firstChildIndex": 1 },
+    { "origin": [8.0, 8.0, 16.0], "halfSize": [8.0, 8.0, 4.0], "materialIndex": 2, "childCount": 0, "partitionIndex": 0 }
+]
+)JSON");
+
+        REQUIRE(result.at("uinds").dump() == "[3,1,2]");
+        REQUIRE(result.at("partitions").dump(4) == expectedPartitions.dump(4));
+        REQUIRE(result.at("aabbTrees").dump(4) == expectedAabbTrees.dump(4));
     }
 } // namespace
