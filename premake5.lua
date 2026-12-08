@@ -87,6 +87,8 @@ workspace "OpenAssetTools"
         defines { "EXPERIMENTAL_MATERIAL_COMPILATION" }
     filter {}
 
+include "tools/scripts/linux_optimizations.lua"
+
 -- ========================
 -- ThirdParty
 -- ========================
@@ -106,7 +108,9 @@ include "thirdparty/zlib.lua"
 
 -- ThirdParty group: All projects that are external dependencies
 group "ThirdParty"
-    catch2:project()
+    if not (_OPTIONS["no-tests"] or _OPTIONS["fast"]) then
+        catch2:project()
+    end
     eigen:project()
     libtomcrypt:project()
     libtommath:project()
@@ -152,6 +156,10 @@ include "src/ObjImage.lua"
 include "src/ObjLoading.lua"
 include "src/ObjWriting.lua"
 include "tools/scripts/raw.lua"
+include "tools/scripts/game_filter.lua"
+include "tools/scripts/zonecode_unity.lua"
+include "tools/scripts/pch.lua"
+include "tools/scripts/unity_build.lua"
 
 -- Components group: All projects assist or are part of a tool
 group "Components"
@@ -198,6 +206,7 @@ group ""
 -- ========================
 -- Tests
 -- ========================
+if not (_OPTIONS["no-tests"] or _OPTIONS["fast"]) then
 include "test/Catch2Common.lua"
 include "test/CommonTests.lua"
 include "test/ObjCommonTestUtils.lua"
@@ -228,3 +237,4 @@ group "Tests"
     ZoneCodeGeneratorLibTests:project()
     ZoneCommonTests:project()
 group ""
+end

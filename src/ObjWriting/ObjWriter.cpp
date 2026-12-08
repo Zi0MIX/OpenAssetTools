@@ -1,9 +1,11 @@
 ﻿#include "ObjWriter.h"
 
+#ifndef OAT_TREYARCH_ONLY
 #include "Game/IW3/ObjWriterIW3.h"
 #include "Game/IW4/ObjWriterIW4.h"
 #include "Game/IW5/ObjWriterIW5.h"
 #include "Game/QOS/ObjWriterQOS.h"
+#endif
 #include "Game/T4/ObjWriterT4.h"
 #include "Game/T5/ObjWriterT5.h"
 #include "Game/T6/ObjWriterT6.h"
@@ -43,10 +45,17 @@ void IObjWriter::RegisterAssetDumper(std::unique_ptr<IAssetDumper> dumper)
 IObjWriter* IObjWriter::GetObjWriterForGame(GameId game)
 {
     static IObjWriter* objWriters[]{
+#ifndef OAT_TREYARCH_ONLY
         new IW3::ObjWriter(),
         new IW4::ObjWriter(),
         new IW5::ObjWriter(),
         new QOS::ObjWriter(),
+#else
+        nullptr,
+        nullptr,
+        nullptr,
+        nullptr,
+#endif
         new T4::ObjWriter(),
         new T5::ObjWriter(),
         new T6::ObjWriter(),
@@ -55,7 +64,9 @@ IObjWriter* IObjWriter::GetObjWriterForGame(GameId game)
 
     assert(static_cast<unsigned>(game) < static_cast<unsigned>(GameId::COUNT));
     auto* result = objWriters[static_cast<unsigned>(game)];
+#ifndef OAT_TREYARCH_ONLY
     assert(result);
+#endif
 
     return result;
 }

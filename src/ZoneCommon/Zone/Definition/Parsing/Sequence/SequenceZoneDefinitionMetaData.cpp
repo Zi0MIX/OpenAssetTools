@@ -25,6 +25,10 @@ namespace
 
         for (auto i = 0u; i < static_cast<unsigned>(GameId::COUNT); i++)
         {
+#ifdef OAT_TREYARCH_ONLY
+            if (IGame::GetGameById(static_cast<GameId>(i)) == nullptr)
+                continue;
+#endif
             if (upperGameName == GameId_Names[i])
                 return static_cast<GameId>(i);
         }

@@ -154,6 +154,10 @@ void GlobalAssetPool::LinkAsset(LinkedAssetPool* link, const std::string& normal
 
 GameGlobalAssetPools::GameGlobalAssetPools(const GameId gameId)
 {
+#ifdef OAT_TREYARCH_ONLY
+    if (IGame::GetGameById(gameId) == nullptr)
+        return;
+#endif
     const auto assetTypeCount = IGame::GetGameById(gameId)->GetAssetTypeCount();
     m_global_asset_pools.resize(assetTypeCount);
 

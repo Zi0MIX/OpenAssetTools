@@ -1,9 +1,11 @@
 #include "IGame.h"
 
+#ifndef OAT_TREYARCH_ONLY
 #include "IW3/GameIW3.h"
 #include "IW4/GameIW4.h"
 #include "IW5/GameIW5.h"
 #include "QOS/GameQOS.h"
+#endif
 #include "T4/GameT4.h"
 #include "T5/GameT5.h"
 #include "T6/GameT6.h"
@@ -14,10 +16,17 @@
 IGame* IGame::GetGameById(GameId gameId)
 {
     static IGame* games[]{
+#ifndef OAT_TREYARCH_ONLY
         new IW3::Game(),
         new IW4::Game(),
         new IW5::Game(),
         new QOS::Game(),
+#else
+        nullptr,
+        nullptr,
+        nullptr,
+        nullptr,
+#endif
         new T4::Game(),
         new T5::Game(),
         new T6::Game(),
@@ -26,7 +35,9 @@ IGame* IGame::GetGameById(GameId gameId)
 
     assert(static_cast<unsigned>(gameId) < static_cast<unsigned>(GameId::COUNT));
     auto* result = games[static_cast<unsigned>(gameId)];
+#ifndef OAT_TREYARCH_ONLY
     assert(result);
+#endif
 
     return result;
 }

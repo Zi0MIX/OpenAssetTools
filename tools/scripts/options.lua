@@ -23,3 +23,17 @@ newoption {
     trigger = "modman",
     description = "Activate experimental compilation of ModMan (OAT GUI)"
 }
+
+-- Reduced builds for faster iteration. See tools/scripts/game_filter.lua.
+newoption {
+    trigger = "treyarch-only",
+    description = "Build only Treyarch CoD games (T4, T5, T6), excluding IW3, IW4, IW5 and QOS"
+}
+newoption {
+    trigger = "no-tests",
+    description = "Skip Catch2 and all test projects"
+}
+newoption {
+    trigger = "fast",
+    description = "Shorthand for --treyarch-only --no-tests"
+}

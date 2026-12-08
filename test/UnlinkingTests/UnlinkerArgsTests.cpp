@@ -5,6 +5,16 @@
 
 namespace
 {
+#ifdef OAT_TREYARCH_ONLY
+    constexpr auto TEST_GAME_ID = GameId::T6;
+    constexpr auto TEST_DEFAULT_OUTPUT = "zone_dump/t6/test_zone";
+    constexpr auto TEST_PLACEHOLDER_OUTPUT = "zone_dump/t6/t6/test_zone";
+#else
+    constexpr auto TEST_GAME_ID = GameId::IW4;
+    constexpr auto TEST_DEFAULT_OUTPUT = "zone_dump/iw4/test_zone";
+    constexpr auto TEST_PLACEHOLDER_OUTPUT = "zone_dump/iw4/iw4/test_zone";
+#endif
+
     TEST_CASE("Unlinker uses the default output folder when none is specified", "[unlinker][arguments]")
     {
         const char* argStrings[]{
@@ -19,8 +29,8 @@ namespace
         REQUIRE(shouldContinue);
         REQUIRE(args.m_output_folder == UnlinkerArgs::DEFAULT_OUTPUT_FOLDER);
 
-        const Zone zone("test_zone", 0, GameId::IW4, GamePlatform::PC);
-        REQUIRE(args.GetOutputFolderPathForZone(zone) == "zone_dump/iw4/test_zone");
+        const Zone zone("test_zone", 0, TEST_GAME_ID, GamePlatform::PC);
+        REQUIRE(args.GetOutputFolderPathForZone(zone) == TEST_DEFAULT_OUTPUT);
     }
 
     TEST_CASE("Unlinker output folder remains unchanged without placeholders", "[unlinker][arguments]")
@@ -28,7 +38,7 @@ namespace
         UnlinkerArgs args;
         args.m_output_folder = "zone_dump/custom";
 
-        const Zone zone("test_zone", 0, GameId::IW4, GamePlatform::PC);
+        const Zone zone("test_zone", 0, TEST_GAME_ID, GamePlatform::PC);
 
         REQUIRE(args.GetOutputFolderPathForZone(zone) == "zone_dump/custom");
     }
@@ -38,8 +48,8 @@ namespace
         UnlinkerArgs args;
         args.m_output_folder = "zone_dump/?game?/?game?/?zone?";
 
-        const Zone zone("test_zone", 0, GameId::IW4, GamePlatform::PC);
+        const Zone zone("test_zone", 0, TEST_GAME_ID, GamePlatform::PC);
 
-        REQUIRE(args.GetOutputFolderPathForZone(zone) == "zone_dump/iw4/iw4/test_zone");
+        REQUIRE(args.GetOutputFolderPathForZone(zone) == TEST_PLACEHOLDER_OUTPUT);
     }
 } // namespace

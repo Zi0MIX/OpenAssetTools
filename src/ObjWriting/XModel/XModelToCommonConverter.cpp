@@ -1,9 +1,11 @@
 #include "XModelToCommonConverter.h"
 
+#ifndef OAT_TREYARCH_ONLY
 #include "Game/IW3/XModel/XModelToCommonConverterIW3.h"
 #include "Game/IW4/XModel/XModelToCommonConverterIW4.h"
 #include "Game/IW5/XModel/XModelToCommonConverterIW5.h"
 #include "Game/QOS/XModel/XModelToCommonConverterQOS.h"
+#endif
 #include "Game/T4/XModel/XModelToCommonConverterT4.h"
 #include "Game/T5/XModel/XModelToCommonConverterT5.h"
 #include "Game/T6/XModel/XModelToCommonConverterT6.h"
@@ -15,10 +17,17 @@ namespace xmodel
     ToCommonConverter* ToCommonConverter::GetForGame(const GameId gameId)
     {
         static ToCommonConverter* toCommonConverters[]{
+#ifndef OAT_TREYARCH_ONLY
             new ToCommonConverterIW3(),
             new ToCommonConverterIW4(),
             new ToCommonConverterIW5(),
             new ToCommonConverterQOS(),
+#else
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr,
+#endif
             new ToCommonConverterT4(),
             new ToCommonConverterT5(),
             new ToCommonConverterT6(),
