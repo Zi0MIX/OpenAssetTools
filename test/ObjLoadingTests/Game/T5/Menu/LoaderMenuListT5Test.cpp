@@ -3,6 +3,7 @@
 #include "Asset/IDefaultAssetCreator.h"
 #include "Game/T5/GameT5.h"
 #include "SearchPath/MockSearchPath.h"
+#include "Utils/Logging/Log.h"
 #include "Utils/MemoryManager.h"
 
 #include <catch2/catch_approx.hpp>
@@ -259,7 +260,8 @@ namespace
     TEST_CASE("LoaderMenuListT5: Constant expressions bind like the game's evaluator", "[t5][menu][assetloader]")
     {
         MenuTestContext test;
-        const auto* item = test.LoadSingleItem("rect (1 ? 2 : 3 ? 4 : 5) (1 ? 2 : 3 && 5) (-(2 + 3) * 2) (7 / 2)\n"
+        // "&&" gives an integer, which float fields only take as part of a float result
+        const auto* item = test.LoadSingleItem("rect (1 ? 2 : 3 ? 4 : 5) ((1 ? 2 : 3 && 5) + 0) (-(2 + 3) * 2) (7 / 2)\n"
                                                "style (1 || 0 ? 0 : 0)\n"
                                                "border (0x10 | 010)");
         REQUIRE(item);
@@ -611,6 +613,82 @@ namespace
 
         MenuTestContext test;
         CHECK_FALSE(test.LoadSingleMenu(menuText));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on macros that repeat themselves after closing the menu", "[t5][menu][assetloader]")
+    {
+        // The game skips braces outside of menus and reads the file up to its end, so it never finishes
+        MenuTestContext test;
+        CHECK_FALSE(test.LoadSingleMenu("#define A } B\n#define B A\nmenuDef { name \"loop\" itemDef { A"));
+    }
+
+    size_t ErrorsWhileLoading(const std::string& menuText)
+    {
+        MenuTestContext test;
+        const size_t before = con::_errorCount;
+        CHECK_FALSE(test.LoadSingleMenu(menuText));
+        return con::_errorCount - before;
+    }
+
+    TEST_CASE("LoaderMenuListT5: Changing the type of an item is an error the game continues after", "[t5][menu][assetloader]")
+    {
+        const auto oneError = ErrorsWhileLoading("menuDef { name \"one\" unknownB }");
+        CHECK(ErrorsWhileLoading("menuDef { name \"type\" itemDef { type 4 type 1 unknownA } unknownB }") == oneError + 2);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Reports at most 100 errors the game continues after for each file", "[t5][menu][assetloader]")
+    {
+        const auto oneError = ErrorsWhileLoading("menuDef { name \"one\" unknownB }");
+
+        std::string menuText = "menuDef { name \"many\"";
+        for (auto i = 0; i < 150; i++)
+            menuText += " unknownB";
+        menuText += " }";
+
+        // 100 errors and a note about the rest
+        CHECK(ErrorsWhileLoading(menuText) == oneError + 100);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on integer expressions in float fields", "[t5][menu][assetloader]")
+    {
+        // The game reads the memory of the integer result as a float
+        MenuTestContext test;
+        CHECK_FALSE(test.LoadSingleMenu("menuDef { name \"int\" fadeClamp (2 < 3) }"));
+
+        MenuTestContext floatTest;
+        const auto* menu = floatTest.LoadSingleMenu("menuDef { name \"float\" fadeClamp ((2 < 3) + 0.5) fadeAmount (1) }");
+        REQUIRE(menu);
+        CHECK(menu->fadeClamp == Catch::Approx(1.5f));
+        CHECK(menu->fadeAmount == Catch::Approx(1.0f));
+    }
+
+    TEST_CASE("LoaderMenuListT5: textfile reads the text of an item from a file like the game", "[t5][menu][assetloader]")
+    {
+        const auto [contents, expected] =
+            GENERATE(std::pair<std::string, std::string>{"Hello from file\r\nsecond \"line\"", "Hello from file\r\nsecond \"line\""},
+                     std::pair<std::string, std::string>{"", ""},
+                     std::pair<std::string, std::string>{"before\0after"s, "before"},
+                     std::pair<std::string, std::string>{std::string(4095, 'a'), std::string(4095, 'a')});
+
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/text.txt", contents);
+        const auto* item = test.LoadSingleItem("type 1\ntextfile \"ui\\\\text.txt\"");
+        REQUIRE(item);
+        REQUIRE(item->typeData.textDef);
+        REQUIRE(item->typeData.textDef->text);
+        CHECK(item->typeData.textDef->text == expected);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on text files the game cannot read", "[t5][menu][assetloader]")
+    {
+        // The game leaves the text empty for files that do not exist and for files of 4096 bytes or more
+        const auto exists = GENERATE(false, true);
+
+        MenuTestContext test;
+        if (exists)
+            test.m_search_path.AddFileData("ui/text.txt", std::string(4096, 'a'));
+
+        CHECK_FALSE(test.LoadSingleItem("type 1\ntextfile \"ui/text.txt\""));
     }
 
     TEST_CASE("LoaderMenuListT5: Fails on numbers that end with a dot", "[t5][menu][assetloader]")

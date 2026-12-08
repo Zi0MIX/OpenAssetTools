@@ -137,7 +137,8 @@ namespace
                     append(sc);
                 }
 
-                if (!closed)
+                // An empty token ends the list before the game reads any further
+                if (!closed && !token.empty())
                 {
                     con::error("{}: missing closing quote at the end of the file, the game continues reading past the end of the file there", fileName);
                     unterminatedString = true;

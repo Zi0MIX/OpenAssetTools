@@ -30,6 +30,7 @@ namespace
             m_material = m_memory.Alloc<Material>();
             m_material->info.name = m_memory.Dup("white");
             m_context.AddAsset<AssetMaterial>("white", m_material);
+            m_search_path.AddFileData("ui/keyword.txt", "file text");
         }
 
         const menuDef_t* LoadMenu(const std::string& menuBody)
@@ -396,6 +397,11 @@ namespace
              {
                  return Text(i) && Text(i)->text == "@MENU_TEXT"s;
              }                                                     },
+            {"textfile",
+             "type 1\ntextfile \"ui/keyword.txt\"",                                              [](const itemDef_s& i)
+             {
+                 return Text(i) && Text(i)->text == "file text"s;
+             }                                             },
             {"textsavegame",
              "type 1\ntextSaveGame",                                                             [](const itemDef_s& i)
              {
@@ -876,9 +882,6 @@ namespace test::game::t5::menu
         for (const auto& keywordCase : ItemCases())
             tested.emplace(keywordCase.m_keyword);
 
-        // textfile is not supported, it needs a separate file at runtime
-        tested.emplace("textfile");
-
         for (const auto& [keyword, func] : ::menu::t5::parser::MenuFileParser::ItemKeywords())
         {
             INFO(keyword);
@@ -927,12 +930,8 @@ namespace test::game::t5::menu
 
     TEST_CASE("MenuKeywordsT5: Fails on keywords that do not fit the item type", "[t5][menu][keywords]")
     {
-        const auto text = GENERATE("type 1\nelementWidth 10",
-                                   "type 3\nmaxChars 4",
-                                   "type 1\ndvarStrList { \"a\" \"b\" }",
-                                   "type 1\ngameMsgWindowIndex 1",
-                                   "type 2\ntextScale 1",
-                                   "type 1\ntextfile \"a.txt\"");
+        const auto text = GENERATE(
+            "type 1\nelementWidth 10", "type 3\nmaxChars 4", "type 1\ndvarStrList { \"a\" \"b\" }", "type 1\ngameMsgWindowIndex 1", "type 2\ntextScale 1");
 
         KeywordTestContext test;
         CHECK_FALSE(test.LoadItem(text));

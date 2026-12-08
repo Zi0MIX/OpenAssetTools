@@ -261,10 +261,39 @@ namespace menu::t5::parser
         return textDef && ParseString(textDef->text);
     }
 
-    bool MenuFileParser::ItemTextFile([[maybe_unused]] itemDef_s& item)
+    bool MenuFileParser::ItemTextFile(itemDef_s& item)
     {
-        Error("textfile is not supported when building fastfiles");
-        return false;
+        auto* textDef = GetTextDef(item);
+        if (!textDef)
+            return false;
+
+        MenuToken token;
+        if (!ReadToken(token))
+            return false;
+
+        // UI_FileText: the text is the contents of the file, read when the menu is loaded
+        const auto text = m_precompiler.ReadFile(token.m_string);
+        if (!text)
+        {
+            ErrorAndContinue(std::format("text file {} not found, the game leaves the text empty", token.m_string));
+            textDef->text = nullptr;
+            return true;
+        }
+
+        constexpr auto MAX_TEXT_FILE_SIZE = 4096uz;
+        if (text->size() >= MAX_TEXT_FILE_SIZE)
+        {
+            ErrorAndContinue(std::format("text file {} has {} bytes, the game only reads files smaller than {} bytes and leaves the text empty",
+                                         token.m_string,
+                                         text->size(),
+                                         MAX_TEXT_FILE_SIZE));
+            textDef->text = nullptr;
+            return true;
+        }
+
+        // The game copies the text as a C string, so it ends at a NUL character
+        textDef->text = Dup(*text);
+        return true;
     }
 
     bool MenuFileParser::ItemTextSaveGame(itemDef_s& item)
@@ -352,9 +381,12 @@ namespace menu::t5::parser
 
         if (item.typeData.data && item.dataType != item.type)
         {
-            // The engine only warns about this, but the type data would be written as the data of a different type
-            Error(std::format("Attempting to change type from {} to {}. Move the type definition higher up in the itemDef.", item.dataType, item.type));
-            return false;
+            // The game reports this and keeps reading, with type data that belongs to the old type.
+            // The file fails, keep the old type so the item stays consistent until then.
+            ErrorAndContinue(
+                std::format("Attempting to change type from {} to {}. Move the type definition higher up in the itemDef.", item.dataType, item.type));
+            item.type = item.dataType;
+            return true;
         }
 
         ValidateTypeData(item);

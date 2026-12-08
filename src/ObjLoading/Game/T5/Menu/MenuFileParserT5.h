@@ -201,7 +201,7 @@ namespace menu::t5::parser
         void* AllocFocusTypeData();
 
         // Item_ValidateTypeData. Type data is always allocated at the size of its largest union member.
-        // Changing the type after the type data exists is rejected by ItemType.
+        // Changing the type after the type data exists is an error in ItemType.
         void ValidateTypeData(T5::itemDef_s& item);
 
         // Neither the engine nor the zone format can load the type data of some types, do not write it
@@ -218,7 +218,7 @@ namespace menu::t5::parser
         bool ParseItemBody(T5::itemDef_s& item);
         bool ItemName(T5::itemDef_s& item);
         bool ItemText(T5::itemDef_s& item);
-        bool ItemTextFile([[maybe_unused]] T5::itemDef_s& item);
+        bool ItemTextFile(T5::itemDef_s& item);
         bool ItemTextSaveGame(T5::itemDef_s& item);
         bool ItemTextCinematicSubtitle(T5::itemDef_s& item);
         bool ItemGroup(T5::itemDef_s& item);
@@ -335,6 +335,7 @@ namespace menu::t5::parser
         bool m_in_state = false;
         int m_tolerated_failure_depth = 0;
         bool m_continued_after_error = false;
+        unsigned m_continued_error_count = 0u;
         std::vector<XAssetInfoGeneric*> m_current_dependencies;
         std::unordered_set<XAssetInfoGeneric*> m_current_dependency_set;
     };

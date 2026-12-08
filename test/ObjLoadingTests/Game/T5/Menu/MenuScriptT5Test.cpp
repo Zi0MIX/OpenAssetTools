@@ -176,6 +176,13 @@ namespace test::game::t5::menu
         CHECK(ReadStrings("\"ab\\0c\" \"d\"") == std::vector<std::string>{"\"ab"});
     }
 
+    TEST_CASE("MenuScriptT5: Fails on strings that start with an escaped NUL character", "[t5][menu][script]")
+    {
+        CHECK(Fails("\"\\0\""));
+        CHECK(Fails("\"\\x00 abc\""));
+        CHECK_FALSE(Fails("\"a\\0\""));
+    }
+
     TEST_CASE("MenuScriptT5: Hex numbers only accept the digits the game accepts", "[t5][menu][script]")
     {
         // The game takes lower case letters and only "A" of the upper case ones

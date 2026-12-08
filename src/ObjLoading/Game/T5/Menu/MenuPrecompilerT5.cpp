@@ -24,10 +24,39 @@ namespace
     // The game copies the path of an included file into a buffer of 64 characters (LoadScriptFile)
     constexpr auto MAX_INCLUDE_PATH_LENGTH = 63uz;
 
-    // The game expands macros without a limit, so a macro that keeps producing itself makes it read forever.
-    // Long chains of macros that end work in the game, only a chain this long is treated as one that never ends.
-    // Each expansion keeps its tokens until they are read, so this also limits the memory a macro like "#define A A A" takes.
-    constexpr auto MAX_EXPANSION_DEPTH = 1'000'000;
+    // The game expands macros without a limit. Expansions that repeat an earlier state are found exactly and never end.
+    // Any other expansion that reads nothing from the file for this long is treated as one that never ends as well:
+    // the game would take hours for it.
+    constexpr auto MAX_EXPANSIONS_WITHOUT_SOURCE = 100'000'000uz;
+
+    // The game keeps every token that is waiting to be read in about 1 KiB of memory,
+    // so the 32-bit game cannot hold this many while expanding macros
+    constexpr auto MAX_PENDING_TOKENS = 1'000'000uz;
+
+    // The game reads each string that follows a string with another recursive call that keeps a 1 KiB token on its stack
+    constexpr auto MAX_CONCATENATED_STRINGS = 1000u;
+
+    bool SameToken(const ScriptToken& a, const ScriptToken& b)
+    {
+        return a.m_type == b.m_type && a.m_subtype == b.m_subtype && a.m_string == b.m_string && a.m_int_value == b.m_int_value
+               && a.m_float_value == b.m_float_value && a.m_line == b.m_line && a.m_lines_crossed == b.m_lines_crossed
+               && a.m_white_space_before == b.m_white_space_before;
+    }
+
+    bool SameTokens(const std::vector<ScriptToken>& a, const std::vector<ScriptToken>& b)
+    {
+        if (a.size() != b.size())
+            return false;
+
+        // The next tokens to read are at the back, they differ first
+        for (auto i = a.size(); i > 0; i--)
+        {
+            if (!SameToken(a[i - 1], b[i - 1]))
+                return false;
+        }
+
+        return true;
+    }
 
     // sprintf("%1.2f") of the C runtime the game is linked with: halves round up and at most 17 significant digits are written,
     // the digits after those are zeros
@@ -181,6 +210,13 @@ void MenuPrecompiler::AddDefine(const std::string& name)
     m_defines[name] = Define();
 }
 
+std::optional<std::string> MenuPrecompiler::ReadFile(const std::string& path) const
+{
+    std::string openPath(path);
+    std::ranges::replace(openPath, '\\', '/');
+    return m_include_opener(openPath);
+}
+
 const std::string& MenuPrecompiler::GetFileName() const
 {
     return m_scripts.back().m_script->GetFileName();
@@ -229,7 +265,10 @@ bool MenuPrecompiler::ReadSourceToken(ScriptToken& token)
     {
         auto& script = *m_scripts.back().m_script;
         if (script.ReadToken(token))
+        {
+            ResetExpansionTracking();
             return true;
+        }
 
         if (script.HasError())
         {
@@ -368,11 +407,28 @@ bool MenuPrecompiler::ReadPrecompilerToken(ScriptToken& token)
         // Strings that follow each other are concatenated, also when they come from macros
         if (token.m_type == MenuTokenType::STRING)
         {
+            if (m_concatenation_depth >= MAX_CONCATENATED_STRINGS)
+            {
+                Error(std::format("more than {} strings follow each other, the game would run out of stack space reading them", MAX_CONCATENATED_STRINGS));
+                return false;
+            }
+
             ScriptToken nextToken;
-            if (ReadPrecompilerToken(nextToken))
+            m_concatenation_depth++;
+            const auto readNextToken = ReadPrecompilerToken(nextToken);
+            m_concatenation_depth--;
+
+            if (readNextToken)
             {
                 if (nextToken.m_type == MenuTokenType::STRING)
                 {
+                    // Strings always keep their opening quote and one more character, see MenuScript::ReadString
+                    if (token.m_string.size() < 2u || nextToken.m_string.empty())
+                    {
+                        Error("can't concatenate a string without content");
+                        return false;
+                    }
+
                     token.m_string.pop_back();
                     if (token.m_string.size() + nextToken.m_string.size() >= MAX_TOKEN)
                     {
@@ -564,6 +620,10 @@ bool MenuPrecompiler::MergeTokens(ScriptToken& first, const ScriptToken& second)
         first.m_string += second.m_string;
     else if (first.m_type == MenuTokenType::STRING && second.m_type == MenuTokenType::STRING)
     {
+        // Strings always keep their opening quote and one more character, see MenuScript::ReadString
+        if (first.m_string.size() < 2u || second.m_string.empty())
+            return false;
+
         first.m_string.pop_back();
         first.m_string.append(second.m_string, 1);
     }
@@ -602,6 +662,10 @@ bool MenuPrecompiler::ExpandDefine(const ScriptToken& defineToken, const Define&
         const auto parameterIndex = defineBodyToken.m_type == MenuTokenType::NAME ? findParameter(defineBodyToken.m_string) : std::nullopt;
         if (parameterIndex)
         {
+            // Arguments used more than once can grow without limit when macros pass them on
+            if (!CheckPendingTokenCount(result.size() + parameters[*parameterIndex].size(), defineToken.m_string))
+                return false;
+
             result.insert(result.end(), parameters[*parameterIndex].begin(), parameters[*parameterIndex].end());
             continue;
         }
@@ -652,22 +716,77 @@ bool MenuPrecompiler::ExpandDefine(const ScriptToken& defineToken, const Define&
 
 bool MenuPrecompiler::ExpandDefineIntoSource(const ScriptToken& defineToken, const Define& define)
 {
-    if (defineToken.m_expansion_depth >= MAX_EXPANSION_DEPTH)
-    {
-        Error(std::format(
-            "expanding {} did not end after {} expansions, the game would likely never finish reading the file", defineToken.m_string, MAX_EXPANSION_DEPTH));
+    if (!CheckExpansionEnds(defineToken))
         return false;
-    }
 
     std::vector<ScriptToken> result;
     if (!ExpandDefine(defineToken, define, result))
         return false;
 
-    for (auto& token : result)
-        token.m_expansion_depth = defineToken.m_expansion_depth + 1;
+    if (!CheckPendingTokenCount(result.size(), defineToken.m_string))
+        return false;
 
     // The first token of the result is read next
     m_tokens.insert(m_tokens.end(), std::make_move_iterator(result.rbegin()), std::make_move_iterator(result.rend()));
+    return true;
+}
+
+bool MenuPrecompiler::CheckExpansionEnds(const ScriptToken& defineToken)
+{
+    // Without reading the file, the next expansions only depend on the tokens waiting to be read and the macros.
+    // When an expansion of the same macro starts with the same of both again, the expansions repeat forever.
+    // The tokens they give the menu parser repeat as well. The game reads a menu file up to its end and only stops
+    // early at an error, so it either never finishes or fails then.
+    if (m_has_cycle_state && m_cycle_state_version == m_state_version && m_cycle_define == defineToken.m_string && SameTokens(m_cycle_tokens, m_tokens))
+    {
+        Error(std::format("expanding {} never ends, it repeats itself without reading more of the file", defineToken.m_string));
+        return false;
+    }
+
+    if (++m_expansions_without_source > MAX_EXPANSIONS_WITHOUT_SOURCE)
+    {
+        Error(std::format("expanding {} did not end after {} expansions without reading more of the file, the game would take hours for it",
+                          defineToken.m_string,
+                          MAX_EXPANSIONS_WITHOUT_SOURCE));
+        return false;
+    }
+
+    // Brent's algorithm: the state to compare with moves forward after periods that double in length
+    if (!m_has_cycle_state || ++m_cycle_steps >= m_cycle_period_limit)
+    {
+        if (m_has_cycle_state)
+            m_cycle_period_limit *= 2u;
+
+        m_has_cycle_state = true;
+        m_cycle_define = defineToken.m_string;
+        m_cycle_state_version = m_state_version;
+        m_cycle_tokens = m_tokens;
+        m_cycle_steps = 0u;
+    }
+
+    return true;
+}
+
+void MenuPrecompiler::ResetExpansionTracking()
+{
+    m_expansions_without_source = 0u;
+    if (m_has_cycle_state)
+    {
+        m_has_cycle_state = false;
+        m_cycle_tokens.clear();
+        m_cycle_steps = 0u;
+        m_cycle_period_limit = 1u;
+    }
+}
+
+bool MenuPrecompiler::CheckPendingTokenCount(const size_t additionalTokens, const std::string& defineName)
+{
+    if (m_tokens.size() + additionalTokens > MAX_PENDING_TOKENS)
+    {
+        Error(std::format("expanding {} needs more than {} tokens at once, the game would run out of memory", defineName, MAX_PENDING_TOKENS));
+        return false;
+    }
+
     return true;
 }
 
@@ -734,6 +853,8 @@ bool MenuPrecompiler::PopIndent(std::optional<IndentType>& type, Skip& skip)
 
 bool MenuPrecompiler::ReadDirective()
 {
+    m_state_version++;
+
     ScriptToken token;
     if (!ReadSourceToken(token))
     {
@@ -886,9 +1007,7 @@ bool MenuPrecompiler::DirectiveInclude()
         return false;
     }
 
-    std::string openPath(path);
-    std::ranges::replace(openPath, '\\', '/');
-    auto text = m_include_opener(openPath);
+    auto text = ReadFile(path);
     if (!text)
     {
         Error(std::format("file {} not found", path));
@@ -1166,8 +1285,9 @@ bool MenuPrecompiler::DollarDirectiveEval(const bool integer)
     if (!DollarEvaluate(integer ? &intValue : nullptr, integer ? nullptr : &floatValue, integer))
         return false;
 
-    // The game would write the C runtime's text for infinity or NaN into the menu
-    if (!integer && !std::isfinite(static_cast<float>(floatValue)))
+    // The game would write the C runtime's text for infinity or NaN into the menu. Values up to half a step above the largest
+    // float still round down to it.
+    if (!integer && !(std::abs(floatValue) < static_cast<double>(std::numeric_limits<float>::max()) + std::ldexp(1.0, 103)))
     {
         Error("$evalfloat result is out of the range of a float");
         return false;
