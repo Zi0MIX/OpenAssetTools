@@ -123,6 +123,13 @@ const CommandLineOption* const OPTION_LOCALIZE_PREFIX_KEYS =
                         "(\"YES\" in \"menu.str\" becomes \"MENU_YES\")")
     .Build();
 
+const CommandLineOption* const OPTION_LOCALIZE_MOD_TOOLS =
+    CommandLineOption::Builder::Create()
+    .WithLongName("localize-mod-tools")
+    .WithDescription("Reads localize files like the linker of the Mod Tools: implies --localize-prefix-keys and uses the last value of every reference, "
+                        "whatever language it is given for.")
+    .Build();
+
 // clang-format on
 
 const CommandLineOption* const COMMAND_LINE_OPTIONS[]{
@@ -141,6 +148,7 @@ const CommandLineOption* const COMMAND_LINE_OPTIONS[]{
     OPTION_MENU_PERMISSIVE,
     OPTION_MENU_NO_OPTIMIZATION,
     OPTION_LOCALIZE_PREFIX_KEYS,
+    OPTION_LOCALIZE_MOD_TOOLS,
 };
 
 LinkerArgs::LinkerArgs()
@@ -295,6 +303,13 @@ bool LinkerArgs::ParseArgs(const int argc, const char** argv, bool& shouldContin
     // --localize-prefix-keys
     if (m_argument_parser.IsOptionSpecified(OPTION_LOCALIZE_PREFIX_KEYS))
         ObjLoading::Configuration.LocalizePrefixKeys = true;
+
+    // --localize-mod-tools
+    if (m_argument_parser.IsOptionSpecified(OPTION_LOCALIZE_MOD_TOOLS))
+    {
+        ObjLoading::Configuration.LocalizePrefixKeys = true;
+        ObjLoading::Configuration.LocalizeUseLastValue = true;
+    }
 
     return true;
 }

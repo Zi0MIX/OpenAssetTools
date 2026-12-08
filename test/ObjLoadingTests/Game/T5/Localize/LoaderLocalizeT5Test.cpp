@@ -28,15 +28,18 @@ namespace
     class ConfigurationGuard
     {
     public:
-        explicit ConfigurationGuard(const bool prefixKeys)
-            : m_previous(ObjLoading::Configuration.LocalizePrefixKeys)
+        explicit ConfigurationGuard(const bool prefixKeys, const bool useLastValue = false)
+            : m_previous_prefix_keys(ObjLoading::Configuration.LocalizePrefixKeys),
+              m_previous_use_last_value(ObjLoading::Configuration.LocalizeUseLastValue)
         {
             ObjLoading::Configuration.LocalizePrefixKeys = prefixKeys;
+            ObjLoading::Configuration.LocalizeUseLastValue = useLastValue;
         }
 
         ~ConfigurationGuard()
         {
-            ObjLoading::Configuration.LocalizePrefixKeys = m_previous;
+            ObjLoading::Configuration.LocalizePrefixKeys = m_previous_prefix_keys;
+            ObjLoading::Configuration.LocalizeUseLastValue = m_previous_use_last_value;
         }
 
         ConfigurationGuard(const ConfigurationGuard& other) = delete;
@@ -45,8 +48,39 @@ namespace
         ConfigurationGuard& operator=(ConfigurationGuard&& other) noexcept = delete;
 
     private:
-        bool m_previous;
+        bool m_previous_prefix_keys;
+        bool m_previous_use_last_value;
     };
+
+    // Values whose language is not the language of the zone, as the Mod Tools linker handles them
+    constexpr auto LANGUAGES_FILE = "VERSION \"1\"\n"
+                                    "CONFIG \"C:\\cod\\bin\\StringEd.cfg\"\n"
+                                    "FILENOTES \"\"\n"
+                                    "\n"
+                                    "REFERENCE TYPO\n"
+                                    "LANG_ENGLIHS \"typo\"\n"
+                                    "\n"
+                                    "REFERENCE FRENCH_ONLY\n"
+                                    "LANG_FRENCH \"french\"\n"
+                                    "\n"
+                                    "REFERENCE ENGLISH_THEN_GERMAN\n"
+                                    "LANG_ENGLISH \"english\"\n"
+                                    "LANG_GERMAN \"german\"\n"
+                                    "\n"
+                                    "REFERENCE GERMAN_THEN_ENGLISH\n"
+                                    "LANG_GERMAN \"german\"\n"
+                                    "LANG_ENGLISH \"english\"\n"
+                                    "\n"
+                                    "REFERENCE ENGLISH_TWICE\n"
+                                    "LANG_ENGLISH \"first\"\n"
+                                    "LANG_ENGLISH \"second\"\n"
+                                    "\n"
+                                    "REFERENCE NO_VALUE\n"
+                                    "\n"
+                                    "REFERENCE AFTER_NO_VALUE\n"
+                                    "LANG_ENGLISH \"after\"\n"
+                                    "\n"
+                                    "ENDMARKER\n";
 
     const char* GetLocalizedValue(const Zone& zone, const std::string& key)
     {
@@ -121,5 +155,67 @@ namespace
         CHECK(GetLocalizedValue(zone, "MOD_ENABLED_CAPS") == "ENABLED"s);
         CHECK(GetLocalizedValue(zone, "MOD_DISABLED_CAPS") == "DISABLED"s);
         CHECK(GetLocalizedValue(zone, "ENABLED_CAPS") == nullptr);
+    }
+
+    TEST_CASE("LoaderLocalizeT5: Uses the last value of every reference like the Mod Tools linker", "[t5][localize][assetloader]")
+    {
+        const ConfigurationGuard configuration(true, true);
+
+        MockSearchPath searchPath;
+        searchPath.AddFileData("localizedstrings/mod.str", LANGUAGES_FILE);
+
+        Zone zone("MockZone", 0, GameId::T5, GamePlatform::PC);
+        zone.m_language = GameLanguage::LANGUAGE_ENGLISH;
+
+        MemoryManager memory;
+        AssetCreatorCollection creatorCollection(zone);
+        IgnoredAssetLookup ignoredAssetLookup;
+        AssetCreationContext context(zone, &creatorCollection, &ignoredAssetLookup);
+
+        const auto loader = localize::CreateLoaderT5(memory, searchPath, zone);
+        REQUIRE(loader->CreateAsset("mod", context).HasBeenSuccessful());
+
+        // Like linker_pc, which takes the last value whatever language it is given for, even in an English build
+        CHECK(GetLocalizedValue(zone, "MOD_TYPO") == "typo"s);
+        CHECK(GetLocalizedValue(zone, "MOD_FRENCH_ONLY") == "french"s);
+        CHECK(GetLocalizedValue(zone, "MOD_ENGLISH_THEN_GERMAN") == "german"s);
+        CHECK(GetLocalizedValue(zone, "MOD_GERMAN_THEN_ENGLISH") == "english"s);
+        CHECK(GetLocalizedValue(zone, "MOD_ENGLISH_TWICE") == "second"s);
+        CHECK(GetLocalizedValue(zone, "MOD_NO_VALUE") == nullptr);
+        CHECK(GetLocalizedValue(zone, "MOD_AFTER_NO_VALUE") == "after"s);
+    }
+
+    TEST_CASE("LoaderLocalizeT5: Uses only values of the language of the zone by default", "[t5][localize][assetloader]")
+    {
+        const ConfigurationGuard configuration(false);
+
+        MockSearchPath searchPath;
+        searchPath.AddFileData("localizedstrings/mod.str",
+                               "REFERENCE TYPO\n"
+                               "LANG_ENGLIHS \"typo\"\n"
+                               "\n"
+                               "REFERENCE FRENCH_ONLY\n"
+                               "LANG_FRENCH \"french\"\n"
+                               "\n"
+                               "REFERENCE ENGLISH_THEN_GERMAN\n"
+                               "LANG_ENGLISH \"english\"\n"
+                               "LANG_GERMAN \"german\"\n"
+                               "\n"
+                               "ENDMARKER\n");
+
+        Zone zone("MockZone", 0, GameId::T5, GamePlatform::PC);
+        zone.m_language = GameLanguage::LANGUAGE_ENGLISH;
+
+        MemoryManager memory;
+        AssetCreatorCollection creatorCollection(zone);
+        IgnoredAssetLookup ignoredAssetLookup;
+        AssetCreationContext context(zone, &creatorCollection, &ignoredAssetLookup);
+
+        const auto loader = localize::CreateLoaderT5(memory, searchPath, zone);
+        REQUIRE(loader->CreateAsset("mod", context).HasBeenSuccessful());
+
+        CHECK(GetLocalizedValue(zone, "TYPO") == nullptr);
+        CHECK(GetLocalizedValue(zone, "FRENCH_ONLY") == nullptr);
+        CHECK(GetLocalizedValue(zone, "ENGLISH_THEN_GERMAN") == "english"s);
     }
 } // namespace

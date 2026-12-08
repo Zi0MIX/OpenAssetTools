@@ -22,6 +22,36 @@ void SequenceLocalizeFileLanguageValue::ProcessMatch(LocalizeFileParserState* st
     const auto& valueToken = result.NextCapture(CAPTURE_ENTRY_VALUE);
 
     const auto langName = langToken.IdentifierValue().substr(std::char_traits<char>::length("LANG_"));
+    const auto& currentReference = state->m_current_reference;
+    const auto useLastValue = state->m_options.m_use_last_value;
+    if (!state->IsKnownLanguageName(langName))
+    {
+        con::warn("Localize: reference \"{}\" has a value for the unknown language \"{}\", which is {}",
+                  currentReference,
+                  langToken.IdentifierValue(),
+                  useLastValue ? "used like the Mod Tools linker does" : "ignored");
+    }
+
+    if (useLastValue)
+    {
+        // The Mod Tools linker uses the last value of a reference, whatever language it is given for
+        if (state->m_current_entry_index)
+        {
+            con::warn("Localize: reference \"{}\" has more than one value, the last one ({}) is used like the Mod Tools linker does",
+                      currentReference,
+                      langToken.IdentifierValue());
+            state->m_entries[*state->m_current_entry_index].m_value = valueToken.StringValue();
+            return;
+        }
+
+        if (!state->m_duplication_checker.CheckLocalizeEntryForDuplicates(currentReference))
+            con::warn("Localize: a value for reference \"{}\" was already defined", currentReference);
+
+        state->m_current_entry_index = state->m_entries.size();
+        state->m_entries.emplace_back(currentReference, valueToken.StringValue());
+        return;
+    }
+
     const auto alreadyDefinedLanguage = state->m_current_reference_languages.find(langName);
     if (alreadyDefinedLanguage != state->m_current_reference_languages.end())
     {
@@ -33,7 +63,6 @@ void SequenceLocalizeFileLanguageValue::ProcessMatch(LocalizeFileParserState* st
 
     if (langName == state->m_language_name_caps)
     {
-        const auto& currentReference = state->m_current_reference;
         if (!state->m_duplication_checker.CheckLocalizeEntryForDuplicates(currentReference))
         {
             con::warn("Localize: a value for reference \"{}\" was already defined", currentReference);
