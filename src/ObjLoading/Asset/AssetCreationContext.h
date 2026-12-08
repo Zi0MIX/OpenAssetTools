@@ -96,6 +96,20 @@ public:
 
     XAssetInfoGeneric* ForceLoadDependencyGeneric(asset_type_t assetType, const std::string& assetName);
 
+    /**
+     * \brief Adds a reference to an asset that is not part of the zone, like assets the game creates at runtime.
+     * If the asset was already loaded, the loaded asset is returned instead.
+     * \tparam Asset_t The type of the asset
+     * \param assetName The name of the asset
+     * \return XAssetInfo of the asset reference or \c nullptr
+     */
+    template<AssetDefinition Asset_t> XAssetInfo<typename Asset_t::Type>* LoadAssetReference(const std::string& assetName)
+    {
+        return static_cast<XAssetInfo<typename Asset_t::Type>*>(LoadAssetReferenceGeneric(Asset_t::EnumEntry, assetName));
+    }
+
+    XAssetInfoGeneric* LoadAssetReferenceGeneric(asset_type_t assetType, const std::string& assetName);
+
     template<SubAssetDefinition SubAsset_t> [[nodiscard]] AssetPoolIterators<SubAsset_t> PoolSubAssets() const
     {
         return AssetPoolIterators<SubAsset_t>(*m_sub_asset_pools[SubAsset_t::EnumEntry]);
