@@ -127,7 +127,11 @@ namespace menu::t5::parser
     {
         MenuToken token;
         if (!ReadToken(token) || FirstChar(token) != '{')
+        {
+            if (!m_precompiler.HasError())
+                Error("expected '{' after menuDef");
             return false;
+        }
 
         const auto& keywords = MenuKeywords();
         while (true)
