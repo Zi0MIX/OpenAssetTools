@@ -61,6 +61,9 @@ namespace
     constexpr auto MAX_EXPRESSION_TEXT_LENGTH = 2048uz;
     constexpr auto MAX_EVAL_PAREN_DEPTH = 16;
 
+    // The engine allocates list box rows from its limited UI memory, so huge row counts or cell sizes cannot load
+    constexpr auto MAX_LISTBOX_ROWS_MEMORY = 16uz * 1024uz * 1024uz;
+
     constexpr float DEFAULT_TEXT_SCALE = 0.55f;
     constexpr int DEFAULT_MAX_PAINT_CHARS = 256;
 
@@ -188,6 +191,9 @@ namespace
 
     /**
      * \brief Evaluates the constant expressions the engine accepts in parentheses wherever it expects a number.
+     * This mirrors the engine's evaluator: an operator precedence parser with the same precedence table, so that
+     * for example the conditional operator binds the same way as in the game ("a || b ? c : d" is "a || (b ? c : d)").
+     * Inputs the engine silently drops or crashes on are reported as errors.
      */
     class ConstantExpressionEvaluator
     {
@@ -202,55 +208,70 @@ namespace
         ConstantExpressionEvaluator(const std::vector<MenuToken>& tokens, const bool isFloat)
             : m_tokens(tokens),
               m_is_float(isFloat),
-              m_pos(0)
+              m_paren_count(0),
+              m_pushed_operator(false)
         {
         }
 
         std::optional<Value> Evaluate(std::string& errorMessage)
         {
-            auto value = ParseTernary();
-            if (!value)
+            if (!EvaluateTokens())
             {
                 errorMessage = m_error;
                 return std::nullopt;
             }
 
-            if (m_pos < m_tokens.size())
-            {
-                errorMessage = std::format("unexpected '{}'", m_tokens[m_pos].m_string);
-                return std::nullopt;
-            }
-
-            return value;
+            return m_values[0];
         }
 
     private:
-        [[nodiscard]] const MenuToken* Peek() const
+        enum class Operator : uint8_t
         {
-            return m_pos < m_tokens.size() ? &m_tokens[m_pos] : nullptr;
-        }
+            LPAREN,
+            RPAREN,
+            COLON,
+            QUESTION,
+            PLUS,
+            MINUS,
+            UNARY_PLUS,
+            UNARY_MINUS,
+            MULTIPLY,
+            DIVIDE,
+            MODULUS,
+            LSHIFT,
+            RSHIFT,
+            BITWISE_NOT,
+            BITWISE_AND,
+            BITWISE_OR,
+            BITWISE_XOR,
+            LOGICAL_NOT,
+            LOGICAL_AND,
+            LOGICAL_OR,
+            EQUALS,
+            NOT_EQUAL,
+            LESS,
+            LESS_EQUAL,
+            GREATER,
+            GREATER_EQUAL,
 
-        bool Accept(const char* op)
-        {
-            const auto* token = Peek();
-            if (token && token->m_type == MenuTokenType::PUNCTUATION && token->m_string == op)
-            {
-                m_pos++;
-                return true;
-            }
-            return false;
-        }
+            COUNT
+        };
 
-        std::optional<Value> Fail(std::string message)
+        static constexpr auto OPERATOR_COUNT = static_cast<size_t>(Operator::COUNT);
+
+        // The engine's tables, in the order of the operators above
+        static constexpr int PRECEDENCE[OPERATOR_COUNT]{99, 0, 3, 2, 11, 11, 13, 13, 12, 12, 12, 10, 10, 13, 7, 5, 6, 13, 2, 1, 8, 8, 9, 9, 9, 9};
+        static constexpr bool RIGHT_TO_LEFT[OPERATOR_COUNT]{false, false, true,  true,  false, false, true,  true,  false, false, false, false, false,
+                                                            true,  false, false, false, true,  false, false, false, false, false, false, false, false};
+        static constexpr int CONSUMED_OPERANDS[OPERATOR_COUNT]{1, -1, 2, 0, 1, 1, 0, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1};
+
+        static constexpr auto MAX_STACK_SIZE = 1024uz;
+
+        bool Fail(std::string message)
         {
             if (m_error.empty())
                 m_error = std::move(message);
-            return std::nullopt;
-        }
-
-        static double AsDouble(const Value& value)
-        {
-            return value.m_is_int ? static_cast<double>(value.m_int) : value.m_double;
+            return false;
         }
 
         static Value MakeInt(const int value)
@@ -268,219 +289,385 @@ namespace
             return value.m_is_int ? value.m_int != 0 : value.m_double != 0.0;
         }
 
-        // Applies a binary operator the way the engine's evaluator does: operands of different types are
-        // converted to double, bitwise operators truncate doubles to integers.
-        std::optional<Value> Binary(const std::string& op, const Value& lhs, const Value& rhs)
+        // Converts like the x86 instruction the engine uses: values out of range become INT_MIN
+        static int TruncateToInt(const double value)
         {
-            if (op == "&&")
-                return MakeInt(IsTrue(lhs) && IsTrue(rhs));
-            if (op == "||")
-                return MakeInt(IsTrue(lhs) || IsTrue(rhs));
+            if (!(value > static_cast<double>(std::numeric_limits<int>::min()) - 1.0 && value < static_cast<double>(std::numeric_limits<int>::max()) + 1.0))
+                return std::numeric_limits<int>::min();
+            return static_cast<int>(value);
+        }
 
-            if (op == "&" || op == "|" || op == "^")
+        static Value ToInteger(const Value& value)
+        {
+            return value.m_is_int ? value : MakeInt(TruncateToInt(value.m_double));
+        }
+
+        static std::optional<Operator> OperatorForToken(const std::string& text)
+        {
+            const auto first = text.empty() ? '\0' : text[0];
+            const auto second = text.size() > 1 ? text[1] : '\0';
+            switch (first)
             {
-                const auto a = lhs.m_is_int ? lhs.m_int : static_cast<int>(lhs.m_double);
-                const auto b = rhs.m_is_int ? rhs.m_int : static_cast<int>(rhs.m_double);
-                if (op == "&")
-                    return MakeInt(a & b);
-                if (op == "|")
-                    return MakeInt(a | b);
-                return MakeInt(a ^ b);
+            case '!':
+                return second == '=' ? Operator::NOT_EQUAL : Operator::LOGICAL_NOT;
+            case '%':
+                return Operator::MODULUS;
+            case '&':
+                return second == '&' ? Operator::LOGICAL_AND : Operator::BITWISE_AND;
+            case '(':
+                return Operator::LPAREN;
+            case ')':
+                return Operator::RPAREN;
+            case '*':
+                return Operator::MULTIPLY;
+            case '+':
+                return Operator::PLUS;
+            case '-':
+                return Operator::MINUS;
+            case '/':
+                return Operator::DIVIDE;
+            case ':':
+                return Operator::COLON;
+            case '<':
+                if (second == '<')
+                    return Operator::LSHIFT;
+                return second == '=' ? Operator::LESS_EQUAL : Operator::LESS;
+            case '=':
+                if (second == '=')
+                    return Operator::EQUALS;
+                return std::nullopt;
+            case '>':
+                if (second == '>')
+                    return Operator::RSHIFT;
+                return second == '=' ? Operator::GREATER_EQUAL : Operator::GREATER;
+            case '?':
+                return Operator::QUESTION;
+            case '^':
+                return Operator::BITWISE_XOR;
+            case '|':
+                return second == '|' ? Operator::LOGICAL_OR : Operator::BITWISE_OR;
+            case '~':
+                return Operator::BITWISE_NOT;
+            default:
+                return std::nullopt;
+            }
+        }
+
+        bool EvaluateTokens()
+        {
+            for (const auto& token : m_tokens)
+            {
+                if (token.m_type == MenuTokenType::NUMBER)
+                {
+                    if (!PushValue(m_is_float ? MakeDouble(token.m_float_value) : MakeInt(token.m_int_value)))
+                        return false;
+                    continue;
+                }
+
+                const auto op = OperatorForToken(token.m_string);
+                if (!op)
+                    return Fail(std::format("expected operator but found {}", token.m_string));
+
+                if (!PushOperator(*op))
+                    return false;
             }
 
-            if (lhs.m_is_int && rhs.m_is_int)
+            auto requiredOperandCount = 1;
+            for (const auto op : m_operators)
+                requiredOperandCount += CONSUMED_OPERANDS[static_cast<size_t>(op)];
+            if (requiredOperandCount != static_cast<int>(m_values.size()))
+                return Fail("missing operand (for example, 'a + ' or ' / b')");
+
+            if (m_paren_count > 0)
+                return Fail("missing ')'");
+
+            while (!m_operators.empty())
+            {
+                if (!EvaluationStep())
+                    return false;
+            }
+
+            if (m_values.size() > 1)
+                return Fail("extra operand (for example, 'a b +')");
+
+            return true;
+        }
+
+        [[nodiscard]] bool CanPushValue() const
+        {
+            return m_values.empty() || m_pushed_operator;
+        }
+
+        bool PushValue(const Value& value)
+        {
+            if (m_values.size() >= MAX_STACK_SIZE)
+                return Fail("evaluation stack overflow - expression is too complex");
+            if (!CanPushValue())
+                return Fail("missing operator between two operands");
+
+            m_values.emplace_back(value);
+            m_pushed_operator = false;
+            return true;
+        }
+
+        bool PushOperator(Operator op)
+        {
+            // The engine ignores the operators it does not accept here, which leaves an expression that means something else
+            if (op == Operator::RPAREN && m_paren_count == 0)
+                return Fail("found ')' without preceding '('");
+
+            if (op == Operator::LPAREN)
+            {
+                if (!m_values.empty() && !m_pushed_operator)
+                    return Fail("missing operator before '('");
+                m_paren_count++;
+            }
+
+            const auto isUnary = m_values.empty() || m_pushed_operator;
+            if (op == Operator::PLUS && isUnary)
+                op = Operator::UNARY_PLUS;
+            else if (op == Operator::MINUS && isUnary)
+                op = Operator::UNARY_MINUS;
+
+            const auto precedence = PRECEDENCE[static_cast<size_t>(op)];
+            while (!m_operators.empty())
+            {
+                const auto top = m_operators.back();
+                const auto topPrecedence = PRECEDENCE[static_cast<size_t>(top)];
+                if (topPrecedence < precedence || (topPrecedence == precedence && RIGHT_TO_LEFT[static_cast<size_t>(top)]))
+                    break;
+
+                if (top == Operator::LPAREN)
+                {
+                    if (op == Operator::RPAREN)
+                    {
+                        m_paren_count--;
+                        m_operators.pop_back();
+                        m_pushed_operator = false;
+                        return true;
+                    }
+                    break;
+                }
+
+                if (!EvaluationStep())
+                    return false;
+            }
+
+            if (op == Operator::COLON && (m_operators.empty() || m_operators.back() != Operator::QUESTION))
+                return Fail("found ':' without preceding '?' in expression of type 'a ? b : c'");
+
+            if (m_operators.size() >= MAX_STACK_SIZE)
+                return Fail("evaluation stack overflow - expression is too complex");
+
+            m_operators.emplace_back(op);
+            m_pushed_operator = true;
+            return true;
+        }
+
+        // Converts both operands to double unless both are integers
+        static void MakeSameTypes(Value& lhs, Value& rhs)
+        {
+            if (lhs.m_is_int == rhs.m_is_int)
+                return;
+
+            if (lhs.m_is_int)
+                lhs = MakeDouble(static_cast<double>(lhs.m_int));
+            else
+                rhs = MakeDouble(static_cast<double>(rhs.m_int));
+        }
+
+        bool EvaluationStep()
+        {
+            const auto op = m_operators.back();
+            m_operators.pop_back();
+
+            if (op == Operator::LPAREN)
+                return true;
+            if (op == Operator::QUESTION)
+                return Fail("found '?' with no following ':' in expression of type 'a ? b : c'");
+            if (m_values.empty())
+                return Fail("missing operand (for example, 'a + ' or ' / b')");
+
+            switch (op)
+            {
+            case Operator::UNARY_PLUS:
+                return true;
+
+            case Operator::UNARY_MINUS:
+            {
+                auto& value = m_values.back();
+                value = value.m_is_int ? MakeInt(static_cast<int>(0u - static_cast<unsigned>(value.m_int))) : MakeDouble(-value.m_double);
+                return true;
+            }
+
+            case Operator::BITWISE_NOT:
+            {
+                auto& value = m_values.back();
+                value = MakeInt(~ToInteger(value).m_int);
+                return true;
+            }
+
+            case Operator::LOGICAL_NOT:
+            {
+                auto& value = m_values.back();
+                value = MakeInt(!IsTrue(value));
+                return true;
+            }
+
+            case Operator::COLON:
+            {
+                if (m_values.size() < 3)
+                    return Fail("missing operand (for example, 'a + ' or ' / b')");
+
+                auto onFalse = m_values.back();
+                m_values.pop_back();
+                auto onTrue = m_values.back();
+                m_values.pop_back();
+                MakeSameTypes(onTrue, onFalse);
+
+                auto& condition = m_values.back();
+                condition = IsTrue(condition) ? onTrue : onFalse;
+
+                // The question mark operator is evaluated together with the colon
+                m_operators.pop_back();
+                return true;
+            }
+
+            default:
+                break;
+            }
+
+            if (m_values.size() < 2)
+                return Fail("missing operand (for example, 'a + ' or ' / b')");
+
+            auto rhs = m_values.back();
+            m_values.pop_back();
+            auto& lhs = m_values.back();
+
+            const auto result = Binary(op, lhs, rhs);
+            if (!result)
+                return false;
+
+            lhs = *result;
+            return true;
+        }
+
+        std::optional<Value> Binary(const Operator op, Value lhs, Value rhs)
+        {
+            switch (op)
+            {
+            case Operator::LOGICAL_AND:
+                return MakeInt(IsTrue(lhs) && IsTrue(rhs));
+            case Operator::LOGICAL_OR:
+                return MakeInt(IsTrue(lhs) || IsTrue(rhs));
+            case Operator::BITWISE_AND:
+                return MakeInt(ToInteger(lhs).m_int & ToInteger(rhs).m_int);
+            case Operator::BITWISE_OR:
+                return MakeInt(ToInteger(lhs).m_int | ToInteger(rhs).m_int);
+            case Operator::BITWISE_XOR:
+                return MakeInt(ToInteger(lhs).m_int ^ ToInteger(rhs).m_int);
+            default:
+                break;
+            }
+
+            MakeSameTypes(lhs, rhs);
+            if (lhs.m_is_int)
             {
                 const auto a = lhs.m_int;
                 const auto b = rhs.m_int;
-                if ((op == "/" || op == "%") && b == 0)
-                    return Fail("divide by zero");
-
-                if (op == "*")
-                    return MakeInt(static_cast<int>(static_cast<unsigned>(a) * static_cast<unsigned>(b)));
-                if (op == "/")
-                    return MakeInt(a / b);
-                if (op == "%")
-                    return MakeInt(a % b);
-                if (op == "+")
+                switch (op)
+                {
+                case Operator::PLUS:
                     return MakeInt(static_cast<int>(static_cast<unsigned>(a) + static_cast<unsigned>(b)));
-                if (op == "-")
+                case Operator::MINUS:
                     return MakeInt(static_cast<int>(static_cast<unsigned>(a) - static_cast<unsigned>(b)));
-                if (op == "<<")
+                case Operator::MULTIPLY:
+                    return MakeInt(static_cast<int>(static_cast<unsigned>(a) * static_cast<unsigned>(b)));
+                case Operator::DIVIDE:
+                case Operator::MODULUS:
+                    if (b == 0)
+                    {
+                        Fail("divide by zero");
+                        return std::nullopt;
+                    }
+                    if (a == std::numeric_limits<int>::min() && b == -1)
+                    {
+                        // Crashes the game
+                        Fail("integer overflow in division");
+                        return std::nullopt;
+                    }
+                    return MakeInt(op == Operator::DIVIDE ? a / b : a % b);
+                case Operator::LSHIFT:
                     return MakeInt(static_cast<int>(static_cast<unsigned>(a) << (b & 31)));
-                if (op == ">>")
+                case Operator::RSHIFT:
                     return MakeInt(a >> (b & 31));
-                if (op == "<")
-                    return MakeInt(a < b);
-                if (op == "<=")
-                    return MakeInt(a <= b);
-                if (op == ">")
-                    return MakeInt(a > b);
-                if (op == ">=")
-                    return MakeInt(a >= b);
-                if (op == "==")
+                case Operator::EQUALS:
                     return MakeInt(a == b);
-                if (op == "!=")
+                case Operator::NOT_EQUAL:
                     return MakeInt(a != b);
+                case Operator::LESS:
+                    return MakeInt(a < b);
+                case Operator::LESS_EQUAL:
+                    return MakeInt(a <= b);
+                case Operator::GREATER:
+                    return MakeInt(a > b);
+                case Operator::GREATER_EQUAL:
+                    return MakeInt(a >= b);
+                default:
+                    break;
+                }
             }
             else
             {
-                const auto a = AsDouble(lhs);
-                const auto b = AsDouble(rhs);
-                if ((op == "/" || op == "%") && b == 0.0)
-                    return Fail("divide by zero");
-
-                if (op == "*")
-                    return MakeDouble(a * b);
-                if (op == "/")
-                    return MakeDouble(a / b);
-                if (op == "%")
-                    return MakeDouble(a - b * std::floor(a / b));
-                if (op == "+")
+                const auto a = lhs.m_double;
+                const auto b = rhs.m_double;
+                switch (op)
+                {
+                case Operator::PLUS:
                     return MakeDouble(a + b);
-                if (op == "-")
+                case Operator::MINUS:
                     return MakeDouble(a - b);
-                if (op == "<<")
+                case Operator::MULTIPLY:
+                    return MakeDouble(a * b);
+                case Operator::DIVIDE:
+                case Operator::MODULUS:
+                    if (b == 0.0)
+                    {
+                        Fail("divide by zero");
+                        return std::nullopt;
+                    }
+                    return MakeDouble(op == Operator::DIVIDE ? a / b : a - b * std::floor(a / b));
+                case Operator::LSHIFT:
                     return MakeDouble(a * std::pow(2.0, b));
-                if (op == ">>")
+                case Operator::RSHIFT:
                     return MakeDouble(a * std::pow(2.0, -b));
-                if (op == "<")
-                    return MakeInt(a < b);
-                if (op == "<=")
-                    return MakeInt(a <= b);
-                if (op == ">")
-                    return MakeInt(a > b);
-                if (op == ">=")
-                    return MakeInt(a >= b);
-                if (op == "==")
+                case Operator::EQUALS:
                     return MakeInt(a == b);
-                if (op == "!=")
+                case Operator::NOT_EQUAL:
                     return MakeInt(a != b);
+                case Operator::LESS:
+                    return MakeInt(a < b);
+                case Operator::LESS_EQUAL:
+                    return MakeInt(a <= b);
+                case Operator::GREATER:
+                    return MakeInt(a > b);
+                case Operator::GREATER_EQUAL:
+                    return MakeInt(a >= b);
+                default:
+                    break;
+                }
             }
 
-            return Fail(std::format("unknown operator '{}'", op));
-        }
-
-        // Binary operators from lowest to highest precedence
-        std::optional<Value> ParseBinary(const size_t level)
-        {
-            static const std::vector<std::vector<std::string>> LEVELS{
-                {"||"},
-                {"&&"},
-                {"|"},
-                {"^"},
-                {"&"},
-                {"==", "!="},
-                {"<", "<=", ">", ">="},
-                {"<<", ">>"},
-                {"+", "-"},
-                {"*", "/", "%"},
-            };
-
-            if (level >= LEVELS.size())
-                return ParseUnary();
-
-            auto lhs = ParseBinary(level + 1);
-            if (!lhs)
-                return std::nullopt;
-
-            while (true)
-            {
-                const auto* token = Peek();
-                if (!token || token->m_type != MenuTokenType::PUNCTUATION)
-                    return lhs;
-
-                const auto& ops = LEVELS[level];
-                const auto op = std::ranges::find(ops, token->m_string);
-                if (op == ops.end())
-                    return lhs;
-
-                m_pos++;
-                const auto rhs = ParseBinary(level + 1);
-                if (!rhs)
-                    return std::nullopt;
-
-                lhs = Binary(*op, *lhs, *rhs);
-                if (!lhs)
-                    return std::nullopt;
-            }
-        }
-
-        std::optional<Value> ParseTernary()
-        {
-            auto condition = ParseBinary(0);
-            if (!condition)
-                return std::nullopt;
-
-            if (!Accept("?"))
-                return condition;
-
-            const auto onTrue = ParseTernary();
-            if (!onTrue)
-                return std::nullopt;
-            if (!Accept(":"))
-                return Fail("found '?' without ':'");
-            const auto onFalse = ParseTernary();
-            if (!onFalse)
-                return std::nullopt;
-
-            return IsTrue(*condition) ? onTrue : onFalse;
-        }
-
-        std::optional<Value> ParseUnary()
-        {
-            if (Accept("-"))
-            {
-                const auto value = ParseUnary();
-                if (!value)
-                    return std::nullopt;
-                return value->m_is_int ? MakeInt(static_cast<int>(0u - static_cast<unsigned>(value->m_int))) : MakeDouble(-value->m_double);
-            }
-            if (Accept("+"))
-                return ParseUnary();
-            if (Accept("!"))
-            {
-                const auto value = ParseUnary();
-                if (!value)
-                    return std::nullopt;
-                return MakeInt(!IsTrue(*value));
-            }
-            if (Accept("~"))
-            {
-                const auto value = ParseUnary();
-                if (!value)
-                    return std::nullopt;
-                return MakeInt(~(value->m_is_int ? value->m_int : static_cast<int>(value->m_double)));
-            }
-
-            return ParsePrimary();
-        }
-
-        std::optional<Value> ParsePrimary()
-        {
-            if (Accept("("))
-            {
-                auto value = ParseTernary();
-                if (!value)
-                    return std::nullopt;
-                if (!Accept(")"))
-                    return Fail("missing ')'");
-                return value;
-            }
-
-            const auto* token = Peek();
-            if (!token)
-                return Fail("missing operand");
-
-            if (token->m_type != MenuTokenType::NUMBER)
-                return Fail(std::format("expected operator but found {}", token->m_string));
-
-            m_pos++;
-            return m_is_float ? MakeDouble(token->m_float_value) : MakeInt(token->m_int_value);
+            Fail("unknown operator");
+            return std::nullopt;
         }
 
         const std::vector<MenuToken>& m_tokens;
         bool m_is_float;
-        size_t m_pos;
+        std::vector<Operator> m_operators;
+        std::vector<Value> m_values;
+        int m_paren_count;
+        bool m_pushed_operator;
         std::string m_error;
     };
 
@@ -493,8 +680,7 @@ namespace
               m_load_state(loadState),
               m_tokenizer(stream),
               m_expression_compiler(memory),
-              m_condition_stack_size(0),
-              m_current_item(nullptr)
+              m_condition_stack_size(0)
         {
         }
 
@@ -954,14 +1140,13 @@ namespace
         // Event scripts
         // =========================================================
 
-        ConditionStackMember& ConditionStackTop()
+        [[nodiscard]] const ConditionStackMember& ConditionStackTop() const
         {
-            static ConditionStackMember emptyMember;
+            static const ConditionStackMember EMPTY_MEMBER{};
             if (m_condition_stack_size == 0)
             {
                 // The engine reads in front of its stack here, which holds no meaningful values
-                emptyMember = ConditionStackMember{};
-                return emptyMember;
+                return EMPTY_MEMBER;
             }
 
             return m_load_state.m_condition_stack[m_condition_stack_size - 1];
@@ -1298,7 +1483,11 @@ namespace
 
                 if (token.m_type == MenuTokenType::NUMBER)
                 {
-                    const auto bit = 1ull << (static_cast<std::int8_t>(token.m_int_value) & 63);
+                    // The engine shifts by the low byte of the number, shifting by 64 or more leaves no bit
+                    const auto shift = static_cast<std::uint8_t>(token.m_int_value);
+                    if (shift >= 64)
+                        Warn(std::format("visibility bit {} is out of range and has no effect", token.m_int_value));
+                    const auto bit = shift < 64 ? 1ull << shift : 0ull;
                     if (setNextBitAsHideBit)
                     {
                         if (showBits & bit)
@@ -1428,23 +1617,27 @@ namespace
 
                 if (token.IsCaseInsensitive("fadeClamp"))
                 {
-                    if (!ParseFloat(m_load_state.m_fade_clamp))
+                    if (!ParseFloat(m_load_state.m_global_values.m_fade_clamp))
                         return false;
+                    m_load_state.m_file_overrides.m_fade_clamp = m_load_state.m_global_values.m_fade_clamp;
                 }
                 else if (token.IsCaseInsensitive("fadeCycle"))
                 {
-                    if (!ParseInt(m_load_state.m_fade_cycle))
+                    if (!ParseInt(m_load_state.m_global_values.m_fade_cycle))
                         return false;
+                    m_load_state.m_file_overrides.m_fade_cycle = m_load_state.m_global_values.m_fade_cycle;
                 }
                 else if (token.IsCaseInsensitive("fadeAmount"))
                 {
-                    if (!ParseFloat(m_load_state.m_fade_amount))
+                    if (!ParseFloat(m_load_state.m_global_values.m_fade_amount))
                         return false;
+                    m_load_state.m_file_overrides.m_fade_amount = m_load_state.m_global_values.m_fade_amount;
                 }
                 else if (token.IsCaseInsensitive("fadeInAmount"))
                 {
-                    if (!ParseFloat(m_load_state.m_fade_in_amount))
+                    if (!ParseFloat(m_load_state.m_global_values.m_fade_in_amount))
                         return false;
+                    m_load_state.m_file_overrides.m_fade_in_amount = m_load_state.m_global_values.m_fade_in_amount;
                 }
                 else
                 {
@@ -1468,10 +1661,10 @@ namespace
         {
             menu = {};
             menu.cursorItem[0] = -1;
-            menu.fadeAmount = m_load_state.m_fade_amount;
-            menu.fadeInAmount = m_load_state.m_fade_in_amount;
-            menu.fadeClamp = m_load_state.m_fade_clamp;
-            menu.fadeCycle = m_load_state.m_fade_cycle;
+            menu.fadeAmount = m_load_state.m_global_values.m_fade_amount;
+            menu.fadeInAmount = m_load_state.m_global_values.m_fade_in_amount;
+            menu.fadeClamp = m_load_state.m_global_values.m_fade_clamp;
+            menu.fadeCycle = m_load_state.m_global_values.m_fade_cycle;
             menu.imageTrack = 0;
             menu.ui3dWindowId = -1;
             menu.priority = 2;
@@ -1766,14 +1959,11 @@ namespace
             ValidateTypeData(*item);
 
             std::vector<animParamsDef_t*> animStates;
-            auto* previousItem = m_current_item;
             auto* previousAnimStates = m_current_anim_states;
-            m_current_item = item;
             m_current_anim_states = &animStates;
 
             const auto success = ParseItemBody(*item);
 
-            m_current_item = previousItem;
             m_current_anim_states = previousAnimStates;
 
             if (!success)
@@ -1790,7 +1980,8 @@ namespace
 
             FinalizeItemTypeData(*item);
 
-            item->parent = &menu;
+            // The parent is not set: the game sets it when loading the menu (Load_MenuAsset) and the zone writer would write
+            // the address, which makes the output differ between runs
             m_current_items.emplace_back(item);
             return true;
         }
@@ -2046,19 +2237,12 @@ namespace
             return AllocLargest<listBoxDef_s, multiDef_s, editFieldDef_s, enumDvarDef_s>();
         }
 
-        // Item_ValidateTypeData. Type data is always allocated at the size of its largest union member,
-        // so data the engine would interpret differently after a type change stays in bounds.
+        // Item_ValidateTypeData. Type data is always allocated at the size of its largest union member.
+        // Changing the type after the type data exists is rejected by ItemType.
         void ValidateTypeData(itemDef_s& item)
         {
             if (item.typeData.data)
-            {
-                if (item.dataType != item.type)
-                {
-                    Warn(std::format("Attempting to change type from {} to {}. Move the type definition higher up in the itemDef.", item.dataType, item.type));
-                }
-
                 return;
-            }
 
             item.dataType = item.type;
             switch (item.type)
@@ -2391,6 +2575,13 @@ namespace
             if (!ParseInt(item.type))
                 return false;
 
+            if (item.typeData.data && item.dataType != item.type)
+            {
+                // The engine only warns about this, but the type data would be written as the data of a different type
+                Error(std::format("Attempting to change type from {} to {}. Move the type definition higher up in the itemDef.", item.dataType, item.type));
+                return false;
+            }
+
             ValidateTypeData(item);
             return true;
         }
@@ -2453,6 +2644,9 @@ namespace
                 return false;
 
             count = std::min(count, MAX_LISTBOX_COLUMNS);
+            if (!CanSetColumnCount(*listBox, count, "columns"))
+                return false;
+
             listBox->numColumns = count;
             for (auto i = 0; i < count; i++)
             {
@@ -2487,6 +2681,46 @@ namespace
             return maxChars > 0 ? static_cast<char*>(m_memory.AllocRaw(static_cast<size_t>(maxChars))) : nullptr;
         }
 
+        // The cells of list box rows are written with the number of columns, so it must match the cells that were allocated
+        bool CanSetColumnCount(const listBoxDef_s& listBox, const int count, const char* keyword) const
+        {
+            if (count < 0)
+            {
+                Error(std::format("{} has a negative number of columns", keyword));
+                return false;
+            }
+
+            if (listBox.rows && listBox.maxRows > 0 && count != listBox.numColumns)
+            {
+                Error(std::format("{} cannot change the number of columns after menuarea or menuitemsdef created the rows", keyword));
+                return false;
+            }
+
+            return true;
+        }
+
+        bool CheckRowMemory(const int maxRows, const std::vector<int>& cellMaxChars, const size_t extraBytesPerRow) const
+        {
+            auto bytesPerRow = sizeof(MenuRow) + cellMaxChars.size() * sizeof(MenuCell) + extraBytesPerRow;
+            for (const auto maxChars : cellMaxChars)
+            {
+                if (maxChars < 0)
+                {
+                    Error(std::format("list box cells cannot have a negative maxChars ({})", maxChars));
+                    return false;
+                }
+                bytesPerRow += static_cast<size_t>(maxChars);
+            }
+
+            if (maxRows > 0 && bytesPerRow > MAX_LISTBOX_ROWS_MEMORY / static_cast<size_t>(maxRows))
+            {
+                Error(std::format("list box with {} rows of {} bytes needs more memory than the game can provide", maxRows, bytesPerRow));
+                return false;
+            }
+
+            return true;
+        }
+
         bool ItemUserArea(itemDef_s& item)
         {
             ValidateTypeData(item);
@@ -2502,6 +2736,9 @@ namespace
                 return false;
 
             count = std::min(count, MAX_LISTBOX_COLUMNS);
+            if (!CanSetColumnCount(*listBox, count, "userarea"))
+                return false;
+
             listBox->numColumns = count;
             for (auto i = 0; i < count; i++)
             {
@@ -2538,35 +2775,59 @@ namespace
             if (!listBox)
                 return false;
 
-            if (!ParseInt(listBox->maxRows) || !ParseInt(listBox->numColumns))
-                return true;
+            auto maxRows = 0;
+            auto numColumns = 0;
+            if (!ParseInt(maxRows) || !ParseInt(numColumns))
+                return false;
 
-            if (listBox->numColumns < 0 || listBox->numColumns > MAX_LISTBOX_COLUMNS || listBox->maxRows < 0)
+            if (numColumns < 0 || numColumns > MAX_LISTBOX_COLUMNS || maxRows < 0)
             {
                 Error("menuarea has an invalid number of rows or columns");
                 return false;
             }
 
-            listBox->rowCount = 0;
-            AllocMenuRows(*listBox, listBox->numColumns);
-
-            for (auto k = 0; k < listBox->numColumns; k++)
+            struct MenuAreaColumn
             {
-                auto& column = listBox->columnInfo[k];
-                auto cellType = 0;
-                if (!ParseFloat(column.rect.x) || !ParseFloat(column.rect.y) || !ParseFloat(column.rect.w) || !ParseFloat(column.rect.h)
-                    || !ParseInt(column.maxChars) || !ParseIntOnLine(column.rect.horzAlign) || !ParseIntOnLine(column.rect.vertAlign)
-                    || !ParseIntOnLine(cellType))
+                rectDef_s m_rect;
+                int m_max_chars;
+                int m_cell_type;
+            };
+
+            std::vector<MenuAreaColumn> columns(static_cast<size_t>(numColumns));
+            std::vector<int> cellMaxChars;
+            for (auto& column : columns)
+            {
+                column = {};
+                if (!ParseFloat(column.m_rect.x) || !ParseFloat(column.m_rect.y) || !ParseFloat(column.m_rect.w) || !ParseFloat(column.m_rect.h)
+                    || !ParseInt(column.m_max_chars) || !ParseIntOnLine(column.m_rect.horzAlign) || !ParseIntOnLine(column.m_rect.vertAlign)
+                    || !ParseIntOnLine(column.m_cell_type))
                 {
                     return false;
                 }
 
-                for (auto j = 0; j < listBox->maxRows; j++)
+                cellMaxChars.emplace_back(column.m_max_chars);
+            }
+
+            if (!CheckRowMemory(maxRows, cellMaxChars, 0))
+                return false;
+
+            listBox->maxRows = maxRows;
+            listBox->numColumns = numColumns;
+            listBox->rowCount = 0;
+            AllocMenuRows(*listBox, numColumns);
+
+            for (auto k = 0; k < numColumns; k++)
+            {
+                const auto& column = columns[k];
+                listBox->columnInfo[k].rect = column.m_rect;
+                listBox->columnInfo[k].maxChars = column.m_max_chars;
+
+                for (auto j = 0; j < maxRows; j++)
                 {
                     auto& cell = listBox->rows[j].cells[k];
-                    cell.maxChars = column.maxChars;
-                    cell.stringValue = AllocCellString(column.maxChars);
-                    cell.type = cellType;
+                    cell.maxChars = column.m_max_chars;
+                    cell.stringValue = AllocCellString(column.m_max_chars);
+                    cell.type = column.m_cell_type;
                 }
             }
 
@@ -2583,32 +2844,32 @@ namespace
             MenuToken token;
             if (!ReadToken(token) || !token.IsCaseInsensitive("{"))
             {
-                con::error("menuColDef Error: Expected '{{'");
+                Error("menuColDef Error: Expected '{'");
                 return false;
             }
 
             // The engine accepts any key here but only reads a type after "type"
             if (ReadToken(token) && token.IsCaseInsensitive("type") && !ParseInt(columnType))
             {
-                con::error("menuColDef Error: Expected 'type'.");
+                Error("menuColDef Error: Expected 'type'.");
                 return false;
             }
 
             if (columnType >= 0 && columnType <= 5 && ReadToken(token) && token.IsCaseInsensitive("rect") && !ParseRect(rect))
             {
-                con::error("menuColDef Error: Expected 'rect'");
+                Error("menuColDef Error: Expected 'rect'");
                 return false;
             }
 
             if (ReadToken(token) && token.IsCaseInsensitive("maxChars") && !ParseInt(maxChars))
             {
-                con::error("menuColDef Error: Expected 'maxChars'");
+                Error("menuColDef Error: Expected 'maxChars'");
                 return false;
             }
 
             if (!ReadToken(token) || !token.IsCaseInsensitive("}"))
             {
-                con::error("menuColDef Error: Expected '}}'");
+                Error("menuColDef Error: Expected '}'");
                 return false;
             }
 
@@ -2633,21 +2894,21 @@ namespace
             ValidateTypeData(item);
             if (!item.typeData.data)
             {
-                con::error("menuItemDef Error: Validate Type Data Failed.");
+                Error("menuItemDef Error: Validate Type Data Failed.");
                 return false;
             }
 
             auto* listBox = GetListBoxDef(item);
             if (!listBox)
             {
-                con::error("menuItemDef Error: No listBoxDef found in itemDef.");
+                Error("menuItemDef Error: No listBoxDef found in itemDef.");
                 return false;
             }
 
             MenuToken token;
             if (!ReadToken(token) || !token.IsCaseInsensitive("{") || !ReadToken(token) || !token.IsCaseInsensitive("maxRows") || !ParseInt(listBox->maxRows))
             {
-                con::error("menuItemDef Error: Expected 'maxRows' <maxRows>");
+                Error("menuItemDef Error: Expected 'maxRows' <maxRows>");
                 return false;
             }
 
@@ -2671,16 +2932,22 @@ namespace
             {
                 if (!ParseMenuColDef(*listBox, cells))
                 {
-                    con::error("menuItemDef Error: Failed parsing menuColDef");
+                    Error("menuItemDef Error: Failed parsing menuColDef");
                     return false;
                 }
 
                 if (!ReadToken(token))
                 {
-                    con::error("menuItemDef Error: Could not parse key.");
+                    Error("menuItemDef Error: Could not parse key.");
                     return false;
                 }
             }
+
+            std::vector<int> cellMaxChars;
+            for (const auto& cell : cells)
+                cellMaxChars.emplace_back(cell.maxChars);
+            if (!CheckRowMemory(listBox->maxRows, cellMaxChars, 64))
+                return false;
 
             const auto cellCount = static_cast<int>(cells.size());
             AllocMenuRows(*listBox, cellCount);
@@ -2699,7 +2966,7 @@ namespace
 
             if (!token.IsCaseInsensitive("}"))
             {
-                con::error("menuItemDef Error: Expected '}}'");
+                Error("menuItemDef Error: Expected '}'");
                 return false;
             }
 
@@ -3003,7 +3270,7 @@ namespace
                 }
             }
 
-            Error(std::format("dvarStrList can have at most {} entries", MAX_MULTI_VALUES));
+            Error(std::format("dvarStrList can have at most {} pairs of text and value", MAX_MULTI_VALUES));
             return false;
         }
 
@@ -3332,6 +3599,12 @@ namespace
 
         bool ItemState(itemDef_s& item)
         {
+            if (m_in_state)
+            {
+                Error("state blocks cannot be nested");
+                return false;
+            }
+
             auto& animStates = *m_current_anim_states;
             const auto setState = [&animStates](const size_t index, animParamsDef_t* state)
             {
@@ -3355,7 +3628,9 @@ namespace
             PropertiesToAnimState(item, *state);
             setState(stateIndex, state);
 
+            m_in_state = true;
             const auto success = ParseItemBody(item);
+            m_in_state = false;
             if (!success)
                 Error("Error parsing state!");
 
@@ -3389,8 +3664,8 @@ namespace
         size_t m_condition_stack_size;
 
         std::vector<itemDef_s*> m_current_items;
-        itemDef_s* m_current_item;
         std::vector<animParamsDef_t*>* m_current_anim_states = nullptr;
+        bool m_in_state = false;
         std::vector<XAssetInfoGeneric*> m_current_dependencies;
         std::unordered_set<XAssetInfoGeneric*> m_current_dependency_set;
     };

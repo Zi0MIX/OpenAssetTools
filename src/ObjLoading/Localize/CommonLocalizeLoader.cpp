@@ -20,6 +20,9 @@ namespace
     {
         const auto lastSeparator = assetName.find_last_of("/\\");
         auto prefix = lastSeparator == std::string::npos ? assetName : assetName.substr(lastSeparator + 1);
+        if (prefix.empty())
+            return prefix;
+
         utils::MakeStringUpperCase(prefix);
         prefix += '_';
 

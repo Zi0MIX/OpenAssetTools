@@ -228,6 +228,10 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | Glasses              | ❌              | ❌              |                                                                              |
 | EmblemSet            | ❌              | ❌              |                                                                              |
 
+Unlike the game, which skips what it cannot load, the T5 menu compiler reports an error for problems the game would hide at runtime:
+a menu file of a menu list that cannot be found, a material that cannot be found, a parse error inside of a `menuDef`
+and the precompiler directives `$evalint` and `$evalfloat`, which no menu uses.
+
 ## T6 (Call of Duty: Black Ops II)
 
 | Asset Type             | Dumping Support | Loading Support | Notes                                                                                                                                                          |

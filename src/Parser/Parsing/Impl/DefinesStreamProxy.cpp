@@ -33,19 +33,36 @@ namespace
     {
         return pos + 1 < value.size() && value[pos + 1] == '#';
     }
+
+    // Precedes an identifier that must not be expanded anymore because it names a macro that was being expanded when it was found.
+    // This is the C preprocessor's "painted blue" state. The marker is removed before the line is passed on.
+    constexpr char DISABLED_IDENTIFIER_MARKER = '\x01';
+
+    void RemoveDisabledIdentifierMarkers(std::string& value)
+    {
+        std::erase(value, DISABLED_IDENTIFIER_MARKER);
+    }
+
+    std::string WithoutDisabledIdentifierMarkers(std::string value)
+    {
+        RemoveDisabledIdentifierMarkers(value);
+        return value;
+    }
 } // namespace
 
 DefinesStreamProxy::DefineParameterPosition::DefineParameterPosition()
     : m_parameter_index(0u),
       m_parameter_position(0u),
-      m_stringize(false)
+      m_stringize(false),
+      m_token_pasting(false)
 {
 }
 
 DefinesStreamProxy::DefineParameterPosition::DefineParameterPosition(const unsigned index, const unsigned position, const bool stringize)
     : m_parameter_index(index),
       m_parameter_position(position),
-      m_stringize(stringize)
+      m_stringize(stringize),
+      m_token_pasting(false)
 {
 }
 
@@ -168,6 +185,29 @@ void DefinesStreamProxy::Define::IdentifyParameters(const std::vector<std::strin
             m_value.erase(wordStart - stringizeOffset, m_value.size() - wordStart + stringizeOffset);
             m_parameter_positions.emplace_back(parameterIndex, wordStart - stringizeOffset, stringizeNext);
         }
+    }
+
+    if (m_contains_token_pasting_operators)
+        IdentifyTokenPastingParameters();
+}
+
+void DefinesStreamProxy::Define::IdentifyTokenPastingParameters()
+{
+    for (auto& parameterPosition : m_parameter_positions)
+    {
+        if (parameterPosition.m_stringize)
+            continue;
+
+        auto before = parameterPosition.m_parameter_position;
+        while (before > 0 && isspace(static_cast<unsigned char>(m_value[before - 1])))
+            before--;
+
+        auto after = parameterPosition.m_parameter_position;
+        while (after < m_value.size() && isspace(static_cast<unsigned char>(m_value[after])))
+            after++;
+
+        parameterPosition.m_token_pasting = (before >= 2 && m_value[before - 1] == '#' && m_value[before - 2] == '#')
+                                            || (after + 1 < m_value.size() && m_value[after] == '#' && m_value[after + 1] == '#');
     }
 }
 
@@ -549,7 +589,7 @@ bool DefinesStreamProxy::FindMacroForIdentifier(const std::string& input,
     return false;
 }
 
-void DefinesStreamProxy::ExtractParametersFromMacroUsage(
+bool DefinesStreamProxy::ExtractParametersFromMacroUsage(
     const ParserLine& line, const unsigned& linePos, MacroParameterState& state, const std::string& input, unsigned& inputPos)
 {
     auto parameterStart = inputPos;
@@ -557,7 +597,7 @@ void DefinesStreamProxy::ExtractParametersFromMacroUsage(
         parameterStart++;
 
     if (parameterStart >= input.size() || input[parameterStart] != '(')
-        return;
+        return false;
 
     inputPos = parameterStart + 1u;
     state.m_parameter_state = ParameterState::AFTER_OPEN;
@@ -567,6 +607,7 @@ void DefinesStreamProxy::ExtractParametersFromMacroUsage(
     state.m_bracket_depth = std::stack<char>();
 
     ContinueMacroParameters(line, linePos, state, input, inputPos);
+    return true;
 }
 
 bool DefinesStreamProxy::MatchDefinedExpression(const ParserLine& line, size_t& pos, std::string& definitionName)
@@ -628,6 +669,7 @@ bool DefinesStreamProxy::FindNextMacro(const std::string& input, unsigned& input
     const auto inputSize = input.size();
     auto wordStart = 0u;
     auto inWord = false;
+    auto wordDisabled = false;
     auto inString = false;
     auto stringEscape = false;
 
@@ -657,13 +699,14 @@ bool DefinesStreamProxy::FindNextMacro(const std::string& input, unsigned& input
                 {
                     wordStart = inputPos;
                     inWord = true;
+                    wordDisabled = inputPos > 0 && input[inputPos - 1] == DISABLED_IDENTIFIER_MARKER;
                 }
             }
             else
             {
                 if (!isalnum(c) && c != '_')
                 {
-                    if (FindMacroForIdentifier(input, wordStart, inputPos, define))
+                    if (!wordDisabled && FindMacroForIdentifier(input, wordStart, inputPos, define))
                     {
                         defineStart = wordStart;
                         return true;
@@ -675,7 +718,7 @@ bool DefinesStreamProxy::FindNextMacro(const std::string& input, unsigned& input
         }
     }
 
-    if (inWord)
+    if (inWord && !wordDisabled)
     {
         if (FindMacroForIdentifier(input, wordStart, inputPos, define))
         {
@@ -880,12 +923,13 @@ void DefinesStreamProxy::InsertMacroParameters(std::ostringstream& out,
 
         if (parameterPosition.m_parameter_index < parameterValues.size())
         {
-            if (!parameterPosition.m_stringize)
-            {
-                out << expandedParameterValues[parameterPosition.m_parameter_index];
-            }
+            const auto& value = parameterValues[parameterPosition.m_parameter_index];
+            if (parameterPosition.m_stringize)
+                out << '"' << utils::EscapeStringForQuotationMarks(WithoutDisabledIdentifierMarkers(value)) << '"';
+            else if (parameterPosition.m_token_pasting)
+                out << value;
             else
-                out << '"' << utils::EscapeStringForQuotationMarks(parameterValues[parameterPosition.m_parameter_index]) << '"';
+                out << expandedParameterValues[parameterPosition.m_parameter_index];
         }
 
         lastPos = parameterPosition.m_parameter_position;
@@ -914,37 +958,45 @@ void DefinesStreamProxy::ExpandMacro(ParserLine& line,
         for (auto& value : pastedValues)
         {
             if (value.find("##") != std::string::npos)
+            {
+                RemoveDisabledIdentifierMarkers(value);
                 ProcessTokenPastingOperators(line, linePos, value);
+            }
         }
         values = &pastedValues;
     }
 
     // Like the C preprocessor, arguments are fully macro expanded before they are substituted.
-    // Stringized arguments and arguments of macros that use token pasting are substituted as they are.
-    std::vector<std::string> expandedValues;
-    if (!macro->m_contains_token_pasting_operators && !values->empty())
+    // Arguments that are only stringized or used with the token-pasting operator are substituted as they are.
+    std::vector<std::string> expandedValues(*values);
+    std::vector<bool> isExpanded(values->size(), false);
+    for (const auto& parameterPosition : macro->m_parameter_positions)
     {
+        const auto index = parameterPosition.m_parameter_index;
+        if (parameterPosition.m_stringize || parameterPosition.m_token_pasting || index >= values->size() || isExpanded[index])
+            continue;
+
         // Arguments are expanded in the context of the macro usage, in which the macro itself is not being expanded yet
         std::vector<const Define*> argumentCallstack(callstack);
         if (!argumentCallstack.empty() && argumentCallstack.back() == macro)
             argumentCallstack.pop_back();
 
-        expandedValues = *values;
-        for (auto& value : expandedValues)
-        {
-            auto argumentLinePos = linePos;
-            ProcessNestedMacros(line, argumentLinePos, argumentCallstack, value);
-        }
+        auto argumentLinePos = linePos;
+        ProcessNestedMacros(line, argumentLinePos, argumentCallstack, expandedValues[index]);
+        isExpanded[index] = true;
     }
 
     std::ostringstream rawOutput;
-    InsertMacroParameters(rawOutput, macro, *values, expandedValues.empty() ? *values : expandedValues);
+    InsertMacroParameters(rawOutput, macro, *values, expandedValues);
 
     std::string str = rawOutput.str();
     ProcessNestedMacros(line, linePos, callstack, str);
 
     if (macro->m_contains_token_pasting_operators)
+    {
+        RemoveDisabledIdentifierMarkers(str);
         ProcessTokenPastingOperators(line, linePos, str);
+    }
 
     out << str;
 }
@@ -1076,11 +1128,7 @@ void DefinesStreamProxy::ProcessNestedMacros(ParserLine& line, unsigned& linePos
     const Define* nestedMacro = nullptr;
     while (FindNextMacro(input, pos, defineStart, nestedMacro))
     {
-        if (std::ranges::find(std::as_const(callstack), nestedMacro) != callstack.cend())
-        {
-            // Do not expand recursively
-            continue;
-        }
+        const auto isRecursive = std::ranges::find(std::as_const(callstack), nestedMacro) != callstack.cend();
 
         // Make sure we account for all text between the last macro (or beginning) and now
         if (!usesDefines)
@@ -1093,15 +1141,31 @@ void DefinesStreamProxy::ProcessNestedMacros(ParserLine& line, unsigned& linePos
             ss << std::string(input, lastDefineEnd, defineStart - (lastDefineEnd));
         }
 
-        callstack.emplace_back(nestedMacro);
+        if (isRecursive)
+        {
+            // Do not expand recursively, not even when the result is scanned again
+            ss << DISABLED_IDENTIFIER_MARKER << std::string(input, defineStart, pos - defineStart);
+            lastDefineEnd = pos;
+            continue;
+        }
 
         MacroParameterState nestedMacroState;
         if (nestedMacro->m_parameterized)
         {
-            ExtractParametersFromMacroUsage(line, linePos, nestedMacroState, input, pos);
+            const auto identifierEnd = pos;
+            if (!ExtractParametersFromMacroUsage(line, linePos, nestedMacroState, input, pos))
+            {
+                // A function-like macro name that is not followed by parameters is not a macro usage
+                ss << std::string(input, defineStart, identifierEnd - defineStart);
+                lastDefineEnd = identifierEnd;
+                continue;
+            }
+
             if (nestedMacroState.m_parameter_state != ParameterState::NOT_IN_PARAMETERS)
                 throw ParsingException(CreatePos(line, linePos), "Unbalanced brackets in macro parameters");
         }
+
+        callstack.emplace_back(nestedMacro);
         ExpandMacro(line, linePos, ss, callstack, nestedMacro, nestedMacroState.m_parameters);
 
         callstack.pop_back();
@@ -1123,6 +1187,7 @@ void DefinesStreamProxy::ProcessMacrosSingleLine(ParserLine& line)
     unsigned pos = 0;
     std::vector<const Define*> callstack;
     ProcessNestedMacros(line, pos, callstack, line.m_line);
+    RemoveDisabledIdentifierMarkers(line.m_line);
 }
 
 void DefinesStreamProxy::ProcessMacrosMultiLine(ParserLine& line)
@@ -1147,10 +1212,19 @@ void DefinesStreamProxy::ProcessMacrosMultiLine(ParserLine& line)
             str << std::string(line.m_line, lastDefineEnd, defineStart - (lastDefineEnd));
         }
 
-        callstack.emplace_back(m_current_macro);
-
         if (m_current_macro->m_parameterized)
-            ExtractParametersFromMacroUsage(line, pos, m_multi_line_macro_parameters, line.m_line, pos);
+        {
+            const auto identifierEnd = pos;
+            if (!ExtractParametersFromMacroUsage(line, pos, m_multi_line_macro_parameters, line.m_line, pos))
+            {
+                // A function-like macro name that is not followed by parameters is not a macro usage
+                str << std::string(line.m_line, defineStart, identifierEnd - defineStart);
+                lastDefineEnd = identifierEnd;
+                continue;
+            }
+        }
+
+        callstack.emplace_back(m_current_macro);
 
         // If still in parameters they continue on the next line
         if (m_multi_line_macro_parameters.m_parameter_state == ParameterState::NOT_IN_PARAMETERS)
@@ -1168,6 +1242,8 @@ void DefinesStreamProxy::ProcessMacrosMultiLine(ParserLine& line)
             str << std::string(line.m_line, lastDefineEnd, line.m_line.size() - lastDefineEnd);
         line.m_line = str.str();
     }
+
+    RemoveDisabledIdentifierMarkers(line.m_line);
 }
 
 void DefinesStreamProxy::AddDefine(Define define)

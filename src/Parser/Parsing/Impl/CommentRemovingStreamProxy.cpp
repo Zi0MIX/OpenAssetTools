@@ -2,8 +2,9 @@
 
 #include "Parsing/ParsingException.h"
 
-CommentRemovingStreamProxy::CommentRemovingStreamProxy(IParserLineStream* stream)
+CommentRemovingStreamProxy::CommentRemovingStreamProxy(IParserLineStream* stream, const bool singleQuoteLiterals)
     : m_stream(stream),
+      m_single_quote_literals(singleQuoteLiterals),
       m_inside_multi_line_comment(false),
       m_next_line_is_comment(false),
       m_multi_line_comment_pos_in_start_line(0u)
@@ -29,6 +30,7 @@ ParserLine CommentRemovingStreamProxy::NextLine()
 
     auto multiLineCommentStartInCurrentLine = 0u;
     auto inString = false;
+    auto stringQuote = '"';
     auto isEscaped = false;
     for (auto i = 0u; i < line.m_line.size(); i++)
     {
@@ -50,14 +52,15 @@ ParserLine CommentRemovingStreamProxy::NextLine()
                 isEscaped = false;
             else if (c == '\\')
                 isEscaped = true;
-            else if (c == '"')
+            else if (c == stringQuote)
                 inString = false;
         }
         else
         {
-            if (c == '"')
+            if (c == '"' || (c == '\'' && m_single_quote_literals))
             {
                 inString = true;
+                stringQuote = c;
             }
             else if (c == '/' && i + 1 < line.m_line.size())
             {

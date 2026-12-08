@@ -58,9 +58,6 @@ namespace menu::t5
         // Reads the next token. Double quotes of strings are removed. False at the end of input or on a lexer error.
         bool ReadToken(MenuToken& token);
 
-        // Like ReadToken, but only succeeds when the token is on the same line as the previous one.
-        bool ReadTokenOnSameLine(MenuToken& token);
-
         // Makes the last read token be read again by the next read.
         void UnreadToken();
 

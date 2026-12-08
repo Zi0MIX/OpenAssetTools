@@ -1381,6 +1381,86 @@ namespace test::parsing::impl::defines_stream_proxy
         REQUIRE(proxy.Eof());
     }
 
+    TEST_CASE("DefinesStreamProxy: Arguments that are only stringized are not expanded", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "#define JOIN(a) a##_x",
+            "#define STR(a) #a",
+            "STR(JOIN(1))",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+
+        ExpectLine(&proxy, 1, "");
+        ExpectLine(&proxy, 2, "");
+        ExpectLine(&proxy, 3, "\"JOIN(1)\"");
+
+        REQUIRE(proxy.Eof());
+    }
+
+    TEST_CASE("DefinesStreamProxy: Arguments that are not pasted are expanded in macros using token pasting", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "#define WRAP(p, x) p##_fn(x)",
+            "WRAP(a, WRAP(b, 1))",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+
+        ExpectLine(&proxy, 1, "");
+        ExpectLine(&proxy, 2, "a_fn(b_fn(1))");
+
+        REQUIRE(proxy.Eof());
+    }
+
+    TEST_CASE("DefinesStreamProxy: Function-like macro names without parameters are not expanded", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "#define ID(x) x",
+            "#define CALL(f, x) f(x)",
+            "CALL(ID, zz)",
+            "ID + 1",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+
+        ExpectLine(&proxy, 1, "");
+        ExpectLine(&proxy, 2, "");
+        ExpectLine(&proxy, 3, "zz");
+        ExpectLine(&proxy, 4, "ID + 1");
+
+        REQUIRE(proxy.Eof());
+    }
+
+    TEST_CASE("DefinesStreamProxy: Self-referencing macros in arguments are only expanded once", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "#define SELF SELF plus",
+            "#define ID(x) x",
+            "ID(SELF)",
+            "ID(ID(SELF))",
+            "#define STR(a) #a",
+            "#define XSTR(a) STR(a)",
+            "XSTR(SELF)",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+
+        ExpectLine(&proxy, 1, "");
+        ExpectLine(&proxy, 2, "");
+        ExpectLine(&proxy, 3, "SELF plus");
+        ExpectLine(&proxy, 4, "SELF plus");
+        ExpectLine(&proxy, 5, "");
+        ExpectLine(&proxy, 6, "");
+        ExpectLine(&proxy, 7, "\"SELF plus\"");
+
+        REQUIRE(proxy.Eof());
+    }
+
     TEST_CASE("DefinesStreamProxy: Only macros with args parse parenthesis", "[parsing][parsingstream]")
     {
         const std::vector<std::string> lines{

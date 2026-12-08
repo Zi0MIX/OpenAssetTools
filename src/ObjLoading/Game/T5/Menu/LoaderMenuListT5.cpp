@@ -11,6 +11,7 @@
 #include "Utils/StringUtils.h"
 
 #include <format>
+#include <optional>
 #include <sstream>
 #include <unordered_map>
 #include <vector>
@@ -19,11 +20,22 @@ using namespace T5;
 
 namespace
 {
+    struct LoadedMenuFile
+    {
+        std::vector<XAssetInfo<menuDef_t>*> m_menus;
+
+        // The global asset values the menus of the file started with
+        menu::t5::MenuGlobalAssetValues m_global_values_before;
+
+        // The global asset values the file sets for the menu files that follow it
+        menu::t5::MenuGlobalAssetOverrides m_global_overrides;
+    };
+
     class MenuZoneStateT5 final : public IZoneAssetCreationState
     {
     public:
-        // Menus of every menu file that was already loaded for this zone, by normalized file name
-        std::unordered_map<std::string, std::vector<XAssetInfo<menuDef_t>*>> m_menus_by_file;
+        // Every menu file that was already loaded for this zone, by normalized file name
+        std::unordered_map<std::string, LoadedMenuFile> m_loaded_files;
 
         // All menus of this zone by lower case name
         std::unordered_map<std::string, XAssetInfo<menuDef_t>*> m_menus_by_name;
@@ -56,7 +68,7 @@ namespace
             : SearchPathMultiInputStream(searchPath)
         {
             m_streams.emplace_back(std::make_unique<ParserMultiInputStream>(stream, fileName, *this));
-            m_streams.emplace_back(std::make_unique<CommentRemovingStreamProxy>(m_streams.back().get()));
+            m_streams.emplace_back(std::make_unique<CommentRemovingStreamProxy>(m_streams.back().get(), true));
             auto including = std::make_unique<IncludingStreamProxy>(m_streams.back().get());
             auto* includingPtr = including.get();
             m_streams.emplace_back(std::move(including));
@@ -86,8 +98,9 @@ namespace
     /**
      * \brief Reads the menu files a menu list (.txt) loads, like the engine does:
      * all strings inside of "loadMenu { ... }" blocks are menu files, everything else is ignored.
+     * The engine silently stops reading at a malformed block, which is reported as an error here.
      */
-    std::vector<std::string> ReadMenuListFile(std::istream& stream)
+    std::optional<std::vector<std::string>> ReadMenuListFile(std::istream& stream, const std::string& fileName)
     {
         const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
 
@@ -121,8 +134,14 @@ namespace
             if (c == '"')
             {
                 const auto end = text.find('"', pos + 1);
-                tokens.emplace_back(text.substr(pos + 1, end == std::string::npos ? std::string::npos : end - pos - 1));
-                pos = end == std::string::npos ? text.size() : end + 1;
+                if (end == std::string::npos)
+                {
+                    con::error("{}: missing closing quote", fileName);
+                    return std::nullopt;
+                }
+
+                tokens.emplace_back(text.substr(pos + 1, end - pos - 1));
+                pos = end + 1;
                 continue;
             }
 
@@ -149,10 +168,19 @@ namespace
                 continue;
 
             if (++i >= tokens.size() || tokens[i] != "{")
-                break;
+            {
+                con::error("{}: expected '{{' after loadMenu", fileName);
+                return std::nullopt;
+            }
 
             for (i++; i < tokens.size() && tokens[i] != "}"; i++)
                 menuFiles.emplace_back(tokens[i]);
+
+            if (i >= tokens.size())
+            {
+                con::error("{}: missing '}}' at the end of a loadMenu block", fileName);
+                return std::nullopt;
+            }
         }
 
         return menuFiles;
@@ -176,18 +204,18 @@ namespace
             auto& zoneState = context.GetZoneAssetCreationState<MenuZoneStateT5>();
 
             // Global asset values only apply to the menu list that sets them
-            zoneState.m_load_state.m_fade_clamp = 0.0f;
-            zoneState.m_load_state.m_fade_cycle = 0;
-            zoneState.m_load_state.m_fade_amount = 0.0f;
-            zoneState.m_load_state.m_fade_in_amount = 0.0f;
+            zoneState.m_load_state.m_global_values = {};
 
             AssetRegistration<AssetMenuList> registration(assetName);
             std::vector<XAssetInfo<menuDef_t>*> menus;
 
             if (IsMenuListFile(assetName))
             {
-                const auto menuFiles = ReadMenuListFile(*file.m_stream);
-                for (const auto& menuFile : menuFiles)
+                const auto menuFiles = ReadMenuListFile(*file.m_stream, assetName);
+                if (!menuFiles)
+                    return AssetCreationResult::Failure();
+
+                for (const auto& menuFile : *menuFiles)
                 {
                     if (!LoadMenuFile(menuFile, nullptr, context, zoneState, menus))
                         return AssetCreationResult::Failure();
@@ -221,10 +249,21 @@ namespace
                           std::vector<XAssetInfo<menuDef_t>*>& menus) const
         {
             const auto normalizedFileName = NormalizeFileName(fileName);
-            if (const auto existing = zoneState.m_menus_by_file.find(normalizedFileName); existing != zoneState.m_menus_by_file.end())
+            auto& loadState = zoneState.m_load_state;
+            if (const auto existing = zoneState.m_loaded_files.find(normalizedFileName); existing != zoneState.m_loaded_files.end())
             {
+                const auto& loadedFile = existing->second;
                 con::debug("Already loaded menu file \"{}\", reusing its menus", fileName);
-                menus.insert(menus.end(), existing->second.begin(), existing->second.end());
+
+                // The engine would parse the file again, so its menus would start with the current global asset values.
+                // Menu names are unique, so the menus cannot be compiled again. Only fade values differ, which is common in mods.
+                if (!loadedFile.m_menus.empty() && loadedFile.m_global_values_before != loadState.m_global_values)
+                {
+                    con::debug("Menu file \"{}\" is loaded again after different assetGlobalDef values, its menus keep the values of the first load", fileName);
+                }
+
+                loadedFile.m_global_overrides.ApplyTo(loadState.m_global_values);
+                menus.insert(menus.end(), loadedFile.m_menus.begin(), loadedFile.m_menus.end());
                 return true;
             }
 
@@ -241,8 +280,11 @@ namespace
                 openStream = file.m_stream.get();
             }
 
+            const auto globalValuesBefore = loadState.m_global_values;
+            loadState.m_file_overrides = {};
+
             MenuFileStream stream(*openStream, fileName, m_search_path);
-            menu::t5::MenuParser parser(m_memory, context, zoneState.m_load_state);
+            menu::t5::MenuParser parser(m_memory, context, loadState);
 
             std::vector<menu::t5::ParsedMenu> parsedMenus;
             if (!parser.ParseMenuFile(stream.Get(), parsedMenus))
@@ -283,7 +325,12 @@ namespace
             con::info("Successfully read menu file \"{}\" ({} menus, {} items)", fileName, parsedMenus.size(), itemCount);
 
             menus.insert(menus.end(), menusOfFile.begin(), menusOfFile.end());
-            zoneState.m_menus_by_file.emplace(normalizedFileName, std::move(menusOfFile));
+            zoneState.m_loaded_files.emplace(normalizedFileName,
+                                             LoadedMenuFile{
+                                                 .m_menus = std::move(menusOfFile),
+                                                 .m_global_values_before = globalValuesBefore,
+                                                 .m_global_overrides = loadState.m_file_overrides,
+                                             });
             return true;
         }
 

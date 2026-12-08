@@ -6,6 +6,7 @@
 #include "Utils/MemoryManager.h"
 
 #include <array>
+#include <optional>
 #include <vector>
 
 namespace menu::t5
@@ -21,6 +22,38 @@ namespace menu::t5
         int m_level = 0;
     };
 
+    // The values of "assetGlobalDef" that new menus start with
+    struct MenuGlobalAssetValues
+    {
+        float m_fade_clamp = 0.0f;
+        int m_fade_cycle = 0;
+        float m_fade_amount = 0.0f;
+        float m_fade_in_amount = 0.0f;
+
+        bool operator==(const MenuGlobalAssetValues& other) const = default;
+    };
+
+    // The values a menu file sets with "assetGlobalDef"
+    struct MenuGlobalAssetOverrides
+    {
+        std::optional<float> m_fade_clamp;
+        std::optional<int> m_fade_cycle;
+        std::optional<float> m_fade_amount;
+        std::optional<float> m_fade_in_amount;
+
+        void ApplyTo(MenuGlobalAssetValues& values) const
+        {
+            if (m_fade_clamp)
+                values.m_fade_clamp = *m_fade_clamp;
+            if (m_fade_cycle)
+                values.m_fade_cycle = *m_fade_cycle;
+            if (m_fade_amount)
+                values.m_fade_amount = *m_fade_amount;
+            if (m_fade_in_amount)
+                values.m_fade_in_amount = *m_fade_in_amount;
+        }
+    };
+
     /**
      * \brief State that lives as long as the engine keeps it while loading menus.
      *
@@ -31,10 +64,10 @@ namespace menu::t5
      */
     struct MenuLoadState
     {
-        float m_fade_clamp = 0.0f;
-        int m_fade_cycle = 0;
-        float m_fade_amount = 0.0f;
-        float m_fade_in_amount = 0.0f;
+        MenuGlobalAssetValues m_global_values;
+
+        // What the menu file that is being parsed set with "assetGlobalDef", so it can be applied again when the file is reused
+        MenuGlobalAssetOverrides m_file_overrides;
 
         std::array<ConditionStackMember, 64> m_condition_stack{};
     };
