@@ -22,6 +22,24 @@ ParserLine CommentRemovingStreamProxy::NextLine()
             "Unclosed multi-line comment");
     }
 
+    if (m_syntax == CommentSyntax::GAME_SCRIPT)
+    {
+        // The game removes comments of each file separately, so a block comment ends with its file
+        if (m_inside_multi_line_comment && !line.IsEof() && *line.m_filename != *m_multi_line_comment_start_line.m_filename)
+        {
+            throw ParsingException(TokenPos(*m_multi_line_comment_start_line.m_filename,
+                                            m_multi_line_comment_start_line.m_line_number,
+                                            m_multi_line_comment_pos_in_start_line + 1u),
+                                   "Unclosed multi-line comment");
+        }
+
+        // The game stops reading a file at a NUL character, even inside of a comment
+        if (const auto nul = line.m_line.find('\0'); nul != std::string::npos)
+        {
+            throw ParsingException(TokenPos(*line.m_filename, line.m_line_number, nul + 1u), "Unexpected NUL character, the game stops reading the file here");
+        }
+    }
+
     if (m_next_line_is_comment)
     {
         m_next_line_is_comment = !line.m_line.empty() && line.m_line[line.m_line.size() - 1] == '\\';
@@ -57,7 +75,7 @@ ParserLine CommentRemovingStreamProxy::NextLine()
         }
         else
         {
-            if (c == '"' || (c == '\'' && m_syntax == CommentSyntax::GAME_SCRIPT))
+            if (c == '"' && m_syntax == CommentSyntax::C)
             {
                 inString = true;
                 stringQuote = c;

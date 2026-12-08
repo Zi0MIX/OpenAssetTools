@@ -29,6 +29,9 @@ namespace
     {
         std::vector<XAssetInfo<menuDef_t>*> m_menus;
 
+        // The number of menus the game parses from the file, including menus with the names of earlier ones
+        size_t m_parsed_menu_count;
+
         // The global asset values the menus of the file started with
         menu::t5::MenuGlobalAssetValues m_global_values_before;
 
@@ -72,9 +75,12 @@ namespace
         MenuFileStream(std::istream& stream, const std::string& fileName, ISearchPath& searchPath)
             : SearchPathMultiInputStream(searchPath)
         {
-            m_streams.emplace_back(std::make_unique<ParserMultiInputStream>(stream, fileName, *this));
+            auto input = std::make_unique<ParserMultiInputStream>(stream, fileName, *this);
+            input->SetRejectRecursiveIncludes(true);
+            m_streams.emplace_back(std::move(input));
             m_streams.emplace_back(std::make_unique<CommentRemovingStreamProxy>(m_streams.back().get(), CommentSyntax::GAME_SCRIPT));
             auto including = std::make_unique<IncludingStreamProxy>(m_streams.back().get());
+            including->SetGamePrecompilerSemantics(true);
             auto* includingPtr = including.get();
             m_streams.emplace_back(std::move(including));
 
@@ -83,13 +89,13 @@ namespace
             defines->AddDefine(DefinesStreamProxy::Define("PC", "1"));
 
             // Includes in inactive conditional blocks (like "#ifndef PC") must not be resolved.
-            // Neither are includes on a line that continues a macro definition: the game makes the line part of the macro,
+            // Neither are includes on a line that continues a macro definition or the parameters of a macro: the game reads the line as part of them,
             // which happens when the last line of an included file ends with "\\" and the next line of the including file is an include.
             const auto* definesPtr = defines.get();
             includingPtr->SetConditionalBlockState(
                 [definesPtr]
                 {
-                    return definesPtr->IsInActiveBlock() && !definesPtr->IsInDefine();
+                    return definesPtr->IsInActiveBlock() && !definesPtr->IsInDefine() && !definesPtr->IsInMacroUsage();
                 });
             m_streams.emplace_back(std::move(defines));
         }
@@ -126,18 +132,49 @@ namespace
      */
     std::optional<std::vector<std::string>> ReadMenuListFile(std::istream& stream, const std::string& fileName)
     {
-        const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
-        if (text.size() >= MAX_MENU_LIST_FILE_SIZE)
+        const std::string rawText((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+        if (rawText.size() >= MAX_MENU_LIST_FILE_SIZE)
         {
-            con::error(
-                "{}: menu list files must be smaller than {} bytes, the game cannot load this one ({} bytes)", fileName, MAX_MENU_LIST_FILE_SIZE, text.size());
+            con::error("{}: menu list files must be smaller than {} bytes, the game cannot load this one ({} bytes)",
+                       fileName,
+                       MAX_MENU_LIST_FILE_SIZE,
+                       rawText.size());
             return std::nullopt;
         }
 
-        const auto isCommentStart = [&text](const size_t offset)
+        // Like the game's Com_Compress, comments are removed before the tokens are read: quotes do not protect them
+        // and a block comment does not separate the text around it
+        if (rawText.find('\0') != std::string::npos)
         {
-            return text[offset] == '/' && offset + 1 < text.size() && (text[offset + 1] == '/' || text[offset + 1] == '*');
-        };
+            con::error("{}: unexpected NUL character, the game stops reading the file there", fileName);
+            return std::nullopt;
+        }
+
+        std::string text;
+        text.reserve(rawText.size());
+        for (auto pos = 0uz; pos < rawText.size();)
+        {
+            if (rawText[pos] == '/' && pos + 1 < rawText.size() && rawText[pos + 1] == '/')
+            {
+                pos = std::min(rawText.find('\n', pos), rawText.size());
+                continue;
+            }
+
+            if (rawText[pos] == '/' && pos + 1 < rawText.size() && rawText[pos + 1] == '*')
+            {
+                const auto commentEnd = rawText.find("*/", pos + 2);
+                if (commentEnd == std::string::npos)
+                {
+                    con::error("{}: missing end of a block comment", fileName);
+                    return std::nullopt;
+                }
+
+                pos = commentEnd + 2;
+                continue;
+            }
+
+            text += rawText[pos++];
+        }
 
         std::vector<std::string> tokens;
         auto pos = 0uz;
@@ -147,26 +184,6 @@ namespace
             if (static_cast<signed char>(c) <= ' ')
             {
                 pos++;
-                continue;
-            }
-
-            if (c == '/' && pos + 1 < text.size() && text[pos + 1] == '/')
-            {
-                while (pos < text.size() && text[pos] != '\n')
-                    pos++;
-                continue;
-            }
-
-            if (c == '/' && pos + 1 < text.size() && text[pos + 1] == '*')
-            {
-                const auto commentEnd = text.find("*/", pos + 2);
-                if (commentEnd == std::string::npos)
-                {
-                    con::error("{}: missing end of a block comment", fileName);
-                    return std::nullopt;
-                }
-
-                pos = commentEnd + 2;
                 continue;
             }
 
@@ -192,12 +209,8 @@ namespace
             }
 
             const auto start = pos;
-            // The engine removes comments before it reads tokens, so a comment also ends a token
-            while (pos < text.size() && static_cast<signed char>(text[pos]) > ' ' && text[pos] != '{' && text[pos] != '}' && text[pos] != '"'
-                   && !isCommentStart(pos))
-            {
+            while (pos < text.size() && static_cast<signed char>(text[pos]) > ' ' && text[pos] != '{' && text[pos] != '}' && text[pos] != '"')
                 pos++;
-            }
             tokens.emplace_back(text.substr(start, pos - start));
         }
 
@@ -255,6 +268,7 @@ namespace
 
             AssetRegistration<AssetMenuList> registration(assetName);
             std::vector<XAssetInfo<menuDef_t>*> menus;
+            auto parsedMenuCount = 0uz;
 
             if (IsMenuListFile(assetName))
             {
@@ -264,16 +278,17 @@ namespace
 
                 for (const auto& menuFile : *menuFiles)
                 {
-                    if (!LoadMenuFile(menuFile, nullptr, context, zoneState, menus))
+                    if (!LoadMenuFile(menuFile, nullptr, context, zoneState, menus, parsedMenuCount))
                         return AssetCreationResult::Failure();
                 }
             }
-            else if (!LoadMenuFile(assetName, file.m_stream.get(), context, zoneState, menus))
+            else if (!LoadMenuFile(assetName, file.m_stream.get(), context, zoneState, menus, parsedMenuCount))
                 return AssetCreationResult::Failure();
 
-            if (menus.size() > MAX_MENUS_PER_LIST)
+            // The game adds every menu it parses to the list, even one with the name of an earlier menu (Menu_New)
+            if (parsedMenuCount > MAX_MENUS_PER_LIST)
             {
-                con::error("Menu list \"{}\" has {} menus, the game supports at most {}", assetName, menus.size(), MAX_MENUS_PER_LIST);
+                con::error("Menu list \"{}\" has {} menus, the game supports at most {}", assetName, parsedMenuCount, MAX_MENUS_PER_LIST);
                 return AssetCreationResult::Failure();
             }
 
@@ -299,7 +314,8 @@ namespace
                           std::istream* openStream,
                           AssetCreationContext& context,
                           MenuZoneStateT5& zoneState,
-                          std::vector<XAssetInfo<menuDef_t>*>& menus) const
+                          std::vector<XAssetInfo<menuDef_t>*>& menus,
+                          size_t& parsedMenuCount) const
         {
             const auto normalizedFileName = NormalizeFileName(fileName);
             auto& loadState = zoneState.m_load_state;
@@ -316,6 +332,7 @@ namespace
                 }
 
                 loadedFile.m_global_overrides.ApplyTo(loadState.m_global_values);
+                parsedMenuCount += loadedFile.m_parsed_menu_count;
                 for (auto* menu : loadedFile.m_menus)
                 {
                     // A list references each menu only once
@@ -365,12 +382,8 @@ namespace
                 {
                     con::warn("Menu \"{}\" of \"{}\" was already defined, using the first definition", menuName, fileName);
 
-                    // A list references each menu only once
-                    if (std::ranges::find(menus, existingMenu->second) == menus.end()
-                        && std::ranges::find(menusOfFile, existingMenu->second) == menusOfFile.end())
-                    {
+                    if (std::ranges::find(menusOfFile, existingMenu->second) == menusOfFile.end())
                         menusOfFile.emplace_back(existingMenu->second);
-                    }
                     continue;
                 }
 
@@ -388,10 +401,17 @@ namespace
 
             con::info("Successfully read menu file \"{}\" ({} menus, {} items)", fileName, parsedMenus.size(), itemCount);
 
-            menus.insert(menus.end(), menusOfFile.begin(), menusOfFile.end());
+            // A list references each menu only once, but the file keeps all of its menus for other lists that load it
+            for (auto* menu : menusOfFile)
+            {
+                if (std::ranges::find(menus, menu) == menus.end())
+                    menus.emplace_back(menu);
+            }
+            parsedMenuCount += parsedMenus.size();
             zoneState.m_loaded_files.emplace(normalizedFileName,
                                              LoadedMenuFile{
                                                  .m_menus = std::move(menusOfFile),
+                                                 .m_parsed_menu_count = parsedMenus.size(),
                                                  .m_global_values_before = globalValuesBefore,
                                                  .m_global_overrides = loadState.m_file_overrides,
                                              });

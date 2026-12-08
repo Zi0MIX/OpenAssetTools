@@ -5,6 +5,7 @@
 #include "Parsing/Simple/Expression/ISimpleExpression.h"
 #include "Parsing/Simple/Expression/SimpleExpressionMatchers.h"
 #include "Parsing/Simple/SimpleExpressionInterpreter.h"
+#include "Utils/Logging/Log.h"
 #include "Utils/StringUtils.h"
 
 #include <algorithm>
@@ -27,12 +28,123 @@ namespace
 
     bool IsStringizeParameterForwardLookup(const std::string& value, const size_t pos)
     {
-        return pos + 1 && (isalpha(value[pos + 1]) || value[pos + 1] == '_');
+        return pos + 1 < value.size() && (isalpha(static_cast<unsigned char>(value[pos + 1])) || value[pos + 1] == '_');
     }
 
     bool IsTokenPastingOperatorForwardLookup(const std::string& value, const size_t pos)
     {
         return pos + 1 < value.size() && value[pos + 1] == '#';
+    }
+
+    bool IsNumberStart(const std::string& value, const size_t pos)
+    {
+        return isdigit(static_cast<unsigned char>(value[pos]))
+               || (value[pos] == '.' && pos + 1 < value.size() && isdigit(static_cast<unsigned char>(value[pos + 1])));
+    }
+
+    // Returns the end of the number that starts at the given position, so names are not looked for inside of numbers like "0x10".
+    size_t SkipNumber(const std::string& value, size_t pos, const bool gamePrecompilerSemantics)
+    {
+        const auto size = value.size();
+        if (!gamePrecompilerSemantics)
+        {
+            // A preprocessing number of C
+            for (pos++; pos < size; pos++)
+            {
+                const auto c = value[pos];
+                const auto prev = value[pos - 1];
+                if (!isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '.'
+                    && !((c == '+' || c == '-') && (prev == 'e' || prev == 'E' || prev == 'p' || prev == 'P')))
+                {
+                    break;
+                }
+            }
+
+            return pos;
+        }
+
+        // Like the games' PS_ReadNumber, which ends hexadecimal numbers at upper case letters other than "A"
+        auto isFloat = false;
+        if (value[pos] == '0' && pos + 1 < size && (value[pos + 1] == 'x' || value[pos + 1] == 'X'))
+        {
+            for (pos += 2; pos < size && (isdigit(static_cast<unsigned char>(value[pos])) || (value[pos] >= 'a' && value[pos] <= 'f') || value[pos] == 'A');
+                 pos++)
+                ;
+        }
+        else if (value[pos] == '0' && pos + 1 < size && (value[pos + 1] == 'b' || value[pos + 1] == 'B'))
+        {
+            for (pos += 2; pos < size && (value[pos] == '0' || value[pos] == '1'); pos++)
+                ;
+        }
+        else
+        {
+            for (; pos < size && (isdigit(static_cast<unsigned char>(value[pos])) || value[pos] == '.'); pos++)
+                isFloat = isFloat || value[pos] == '.';
+        }
+
+        // Up to one long and one unsigned suffix, floats cannot be unsigned
+        auto isLong = false;
+        auto isUnsigned = false;
+        for (auto i = 0; i < 2 && pos < size; i++)
+        {
+            const auto c = value[pos];
+            if ((c == 'l' || c == 'L') && !isLong)
+            {
+                isLong = true;
+                pos++;
+            }
+            else if ((c == 'u' || c == 'U') && !isUnsigned && !isFloat)
+            {
+                isUnsigned = true;
+                pos++;
+            }
+        }
+
+        return pos;
+    }
+
+    // Whether the value contains the name as a token outside of quotes, like the games' precompiler reads it
+    bool ContainsNameToken(const std::string& value, const std::string& name)
+    {
+        char quote = 0;
+        auto escape = false;
+        for (auto i = 0uz; i < value.size();)
+        {
+            const auto c = value[i];
+            if (quote)
+            {
+                if (escape)
+                    escape = false;
+                else if (c == '\\')
+                    escape = true;
+                else if (c == quote)
+                    quote = 0;
+                i++;
+            }
+            else if (c == '"' || c == '\'')
+            {
+                quote = c;
+                i++;
+            }
+            else if (IsNumberStart(value, i))
+            {
+                i = SkipNumber(value, i, true);
+            }
+            else if (isalpha(static_cast<unsigned char>(c)) || c == '_')
+            {
+                const auto start = i;
+                while (i < value.size() && (isalnum(static_cast<unsigned char>(value[i])) || value[i] == '_'))
+                    i++;
+                if (value.compare(start, i - start, name) == 0 && i - start == name.size())
+                    return true;
+            }
+            else
+            {
+                i++;
+            }
+        }
+
+        return false;
     }
 
     // Precedes an identifier that must not be expanded anymore because it names a macro that was being expanded when it was found.
@@ -125,7 +237,8 @@ DefinesStreamProxy::DefineParameterPosition::DefineParameterPosition(const unsig
 }
 
 DefinesStreamProxy::Define::Define()
-    : m_parameterized(false),
+    : m_parameter_count(0u),
+      m_parameterized(false),
       m_contains_token_pasting_operators(false)
 {
 }
@@ -138,6 +251,7 @@ DefinesStreamProxy::Define::Define(std::string name, std::string value)
 DefinesStreamProxy::Define::Define(std::string name, std::string value, const bool parameterized)
     : m_name(std::move(name)),
       m_value(std::move(value)),
+      m_parameter_count(0u),
       m_parameterized(parameterized),
       m_contains_token_pasting_operators(false)
 {
@@ -163,8 +277,9 @@ void DefinesStreamProxy::Define::IdentifyTokenPasteOperatorOnly()
     }
 }
 
-void DefinesStreamProxy::Define::IdentifyParameters(const std::vector<std::string>& parameterNames, const bool skipQuotedText)
+void DefinesStreamProxy::Define::IdentifyParameters(const std::vector<std::string>& parameterNames, const bool gamePrecompilerSemantics)
 {
+    m_parameter_count = static_cast<unsigned>(parameterNames.size());
     if (parameterNames.empty())
     {
         IdentifyTokenPasteOperatorOnly();
@@ -190,7 +305,7 @@ void DefinesStreamProxy::Define::IdentifyParameters(const std::vector<std::strin
             continue;
         }
 
-        if (!isalnum(c) && c != '_')
+        if (!isalnum(static_cast<unsigned char>(c)) && c != '_')
         {
             if (inWord)
             {
@@ -216,7 +331,7 @@ void DefinesStreamProxy::Define::IdentifyParameters(const std::vector<std::strin
                 stringizeNext = false;
             }
 
-            if (skipQuotedText && (c == '"' || c == '\''))
+            if (gamePrecompilerSemantics && (c == '"' || c == '\''))
             {
                 // Names inside of quotes are part of a string or literal token and not parameters
                 quote = c;
@@ -237,12 +352,16 @@ void DefinesStreamProxy::Define::IdentifyParameters(const std::vector<std::strin
                 }
             }
         }
-        else
+        else if (!inWord)
         {
-            if (!inWord && (isalpha(c) || c == '_'))
+            if (isalpha(static_cast<unsigned char>(c)) || c == '_')
             {
                 inWord = true;
                 wordStart = i;
+            }
+            else if (IsNumberStart(m_value, i))
+            {
+                i = static_cast<unsigned>(SkipNumber(m_value, i, gamePrecompilerSemantics)) - 1u;
             }
         }
     }
@@ -305,7 +424,9 @@ DefinesStreamProxy::DefinesStreamProxy(IParserLineStream* stream, const bool ski
       m_ignore_depth(0),
       m_in_define(false),
       m_parameter_state(ParameterState::NOT_IN_PARAMETERS),
-      m_current_macro(nullptr)
+      m_current_define_parameterized(false),
+      m_current_macro(nullptr),
+      m_waiting_for_macro_parameters(false)
 {
 }
 
@@ -327,7 +448,7 @@ int DefinesStreamProxy::GetLineEndEscapePos(const ParserLine& line)
         if (c == '\\')
             return static_cast<int>(linePos) - 1;
 
-        if (!isspace(c))
+        if (!isspace(static_cast<unsigned char>(c)))
             return -1;
     }
 
@@ -349,7 +470,16 @@ void DefinesStreamProxy::ContinueDefine(const ParserLine& line, const size_t cur
 
         m_current_define.m_value = m_current_define_value.str();
         if (m_game_precompiler_semantics)
+        {
             RemoveBackslashTokens(m_current_define.m_value);
+
+            // The game removes the reference with an error (PC_Directive_define), the macro would differ from what its text says
+            if (ContainsNameToken(m_current_define.m_value, m_current_define.m_name))
+            {
+                throw ParsingException(CreatePos(line, currentPos),
+                                       std::format("Macro \"{}\" refers to itself, the game removes the reference with an error", m_current_define.m_name));
+            }
+        }
         m_current_define.IdentifyParameters(m_current_define_parameters, m_game_precompiler_semantics);
         AddDefine(std::move(m_current_define));
 
@@ -362,6 +492,10 @@ void DefinesStreamProxy::ContinueDefine(const ParserLine& line, const size_t cur
     {
         if (line.m_line.size() > static_cast<unsigned>(lineEndEscapePos) && currentPos < static_cast<unsigned>(lineEndEscapePos))
             m_current_define_value << line.m_line.substr(currentPos, static_cast<unsigned>(lineEndEscapePos) - currentPos);
+
+        // The games read the lines of a definition as tokens, so a line break separates them
+        if (m_game_precompiler_semantics)
+            m_current_define_value << ' ';
     }
 }
 
@@ -514,7 +648,7 @@ bool DefinesStreamProxy::MatchIfDirective(const ParserLine& line, const size_t d
     if (!expression)
         throw ParsingException(CreatePos(line, currentPos), "Failed to parse if expression");
 
-    m_modes.push(expression->EvaluateStatic().IsTruthy() ? BlockMode::IN_BLOCK : BlockMode::NOT_IN_BLOCK);
+    PushBlock(expression->EvaluateStatic().IsTruthy() ? BlockMode::IN_BLOCK : BlockMode::NOT_IN_BLOCK);
 
     return true;
 }
@@ -595,9 +729,9 @@ bool DefinesStreamProxy::MatchIfdefDirective(const ParserLine& line, const size_
     const auto entry = m_defines.find(name);
 
     if (entry != m_defines.end())
-        m_modes.push(!reverse ? BlockMode::IN_BLOCK : BlockMode::NOT_IN_BLOCK);
+        PushBlock(!reverse ? BlockMode::IN_BLOCK : BlockMode::NOT_IN_BLOCK);
     else
-        m_modes.push(reverse ? BlockMode::IN_BLOCK : BlockMode::NOT_IN_BLOCK);
+        PushBlock(reverse ? BlockMode::IN_BLOCK : BlockMode::NOT_IN_BLOCK);
 
     return true;
 }
@@ -640,7 +774,7 @@ bool DefinesStreamProxy::MatchEndifDirective(const ParserLine& line, const size_
     }
 
     if (!m_modes.empty())
-        m_modes.pop();
+        PopBlock();
     else
         throw ParsingException(CreatePos(line, currentPos), "Cannot use endif without ifdef");
 
@@ -650,6 +784,98 @@ bool DefinesStreamProxy::MatchEndifDirective(const ParserLine& line, const size_
 bool DefinesStreamProxy::IsInDefine() const
 {
     return m_in_define;
+}
+
+bool DefinesStreamProxy::IsInMacroUsage() const
+{
+    return m_waiting_for_macro_parameters || m_multi_line_macro_parameters.m_parameter_state != ParameterState::NOT_IN_PARAMETERS;
+}
+
+void DefinesStreamProxy::PushBlock(const BlockMode mode)
+{
+    m_modes.push(mode);
+    m_mode_file_depths.push(m_file_stack.size());
+}
+
+void DefinesStreamProxy::PopBlock()
+{
+    m_modes.pop();
+    m_mode_file_depths.pop();
+}
+
+void DefinesStreamProxy::TrackFileOfLine(const ParserLine& line)
+{
+    // Like the games' precompiler, the conditional blocks of a file end with the file (PC_ReadSourceToken warns about the missing #endif)
+    if (line.IsEof())
+    {
+        if (!m_modes.empty() || m_ignore_depth > 0)
+        {
+            con::warn("{}: missing #endif at the end of the file, the game ends the conditional block there",
+                      m_file_stack.empty() ? std::string() : m_file_stack.front());
+            while (!m_modes.empty())
+                PopBlock();
+            m_ignore_depth = 0;
+        }
+        return;
+    }
+
+    const auto& fileName = *line.m_filename;
+    if (!m_file_stack.empty() && m_file_stack.back() == fileName)
+        return;
+
+    const auto includingFile = std::ranges::find(m_file_stack, fileName);
+    if (includingFile == m_file_stack.end())
+    {
+        m_file_stack.emplace_back(fileName);
+        return;
+    }
+
+    // Lines of an including file follow, so the included files ended
+    const auto depth = static_cast<size_t>(includingFile - m_file_stack.begin()) + 1uz;
+    const auto endedFile = m_file_stack[depth];
+    m_file_stack.resize(depth);
+
+    auto endedBlocks = m_ignore_depth > 0;
+    while (!m_mode_file_depths.empty() && m_mode_file_depths.top() > depth)
+    {
+        PopBlock();
+        endedBlocks = true;
+    }
+    m_ignore_depth = 0;
+
+    if (endedBlocks)
+        con::warn("{}: missing #endif at the end of the file, the game ends the conditional block there", endedFile);
+}
+
+bool DefinesStreamProxy::MatchGamePrecompilerDirective(const ParserLine& line, const size_t directiveStartPosition, const size_t directiveEndPosition) const
+{
+    // Like the games' PC_ReadDirective, which also runs the directives of inactive conditional blocks
+    const auto name = line.m_line.substr(directiveStartPosition, directiveEndPosition - directiveStartPosition);
+    if (name == "if" || name == "ifdef" || name == "ifndef" || name == "elif" || name == "else" || name == "endif" || name == "define" || name == "undef"
+        || name == "include")
+    {
+        return false;
+    }
+
+    if (name == "pragma")
+    {
+        con::warn("{} L{}: ignoring #pragma like the game does", *line.m_filename, line.m_line_number);
+        return true;
+    }
+
+    if (name == "line")
+        throw ParsingException(CreatePos(line, directiveStartPosition), "The game does not support the #line directive");
+
+    if (!IsInActiveBlock() && (name == "error" || name == "eval" || name == "evalfloat"))
+        return true;
+
+    if (name == "error")
+        throw ParsingException(CreatePos(line, directiveStartPosition), std::format("#error directive:{}", line.m_line.substr(directiveEndPosition)));
+
+    if (name == "eval" || name == "evalfloat")
+        throw ParsingException(CreatePos(line, directiveStartPosition), std::format("The precompiler directive #{} is not supported", name));
+
+    throw ParsingException(CreatePos(line, directiveStartPosition), std::format("Unknown precompiler directive #{}", name));
 }
 
 bool DefinesStreamProxy::IsInActiveBlock() const
@@ -662,8 +888,11 @@ bool DefinesStreamProxy::MatchDirectives(const ParserLine& line)
     size_t directiveStartPos;
     size_t directiveEndPos;
 
-    if (!FindDirective(line, directiveStartPos, directiveEndPos))
+    if (!FindDirective(line, directiveStartPos, directiveEndPos, m_game_precompiler_semantics))
         return false;
+
+    if (m_game_precompiler_semantics)
+        RejectTextBeforeDirective(line, directiveStartPos);
 
     directiveStartPos++;
 
@@ -673,9 +902,14 @@ bool DefinesStreamProxy::MatchDirectives(const ParserLine& line)
             return true;
     }
 
-    return MatchIfdefDirective(line, directiveStartPos, directiveEndPos) || MatchIfDirective(line, directiveStartPos, directiveEndPos)
-           || MatchElIfDirective(line, directiveStartPos, directiveEndPos) || MatchElseDirective(line, directiveStartPos, directiveEndPos)
-           || MatchEndifDirective(line, directiveStartPos, directiveEndPos);
+    if (MatchIfdefDirective(line, directiveStartPos, directiveEndPos) || MatchIfDirective(line, directiveStartPos, directiveEndPos)
+        || MatchElIfDirective(line, directiveStartPos, directiveEndPos) || MatchElseDirective(line, directiveStartPos, directiveEndPos)
+        || MatchEndifDirective(line, directiveStartPos, directiveEndPos))
+    {
+        return true;
+    }
+
+    return m_game_precompiler_semantics && MatchGamePrecompilerDirective(line, directiveStartPos, directiveEndPos);
 }
 
 bool DefinesStreamProxy::FindMacroForIdentifier(const std::string& input,
@@ -698,7 +932,7 @@ bool DefinesStreamProxy::ExtractParametersFromMacroUsage(
     const ParserLine& line, const unsigned& linePos, MacroParameterState& state, const std::string& input, unsigned& inputPos) const
 {
     auto parameterStart = inputPos;
-    while (parameterStart < input.size() && isspace(input[parameterStart]))
+    while (parameterStart < input.size() && isspace(static_cast<unsigned char>(input[parameterStart])))
         parameterStart++;
 
     if (parameterStart >= input.size() || input[parameterStart] != '(')
@@ -750,7 +984,7 @@ void DefinesStreamProxy::ExpandDefinedExpressions(ParserLine& line) const
 
         currentPos = definedPos;
 
-        if (definedPos > 0 && (isalnum(line.m_line[definedPos - 1]) || line.m_line[definedPos - 1] == '_'))
+        if (definedPos > 0 && (isalnum(static_cast<unsigned char>(line.m_line[definedPos - 1])) || line.m_line[definedPos - 1] == '_'))
         {
             currentPos += std::char_traits<char>::length(DEFINED_KEYWORD);
             continue;
@@ -804,16 +1038,20 @@ bool DefinesStreamProxy::FindNextMacro(const std::string& input, unsigned& input
 
             if (!inWord)
             {
-                if (isalpha(c) || c == '_')
+                if (isalpha(static_cast<unsigned char>(c)) || c == '_')
                 {
                     wordStart = inputPos;
                     inWord = true;
                     wordDisabled = inputPos > 0 && input[inputPos - 1] == DISABLED_IDENTIFIER_MARKER;
                 }
+                else if (IsNumberStart(input, inputPos))
+                {
+                    inputPos = static_cast<unsigned>(SkipNumber(input, inputPos, m_game_precompiler_semantics)) - 1u;
+                }
             }
             else
             {
-                if (!isalnum(c) && c != '_')
+                if (!isalnum(static_cast<unsigned char>(c)) && c != '_')
                 {
                     if (!wordDisabled && FindMacroForIdentifier(input, wordStart, inputPos, define))
                     {
@@ -846,6 +1084,8 @@ namespace
         NONE,
         STRING,
         IDENTIFIER,
+        NUMBER,
+        LITERAL,
         SYMBOL
     };
 
@@ -859,13 +1099,41 @@ namespace
         {
         }
 
-        void SetFromInput(const ParserLine& line, const unsigned& linePos, const std::string& input, unsigned& offset)
+        void SetFromInput(const ParserLine& line, const unsigned& linePos, const std::string& input, unsigned& offset, const bool gamePrecompilerSemantics)
         {
+            if (IsNumberStart(input, offset))
+            {
+                m_type = TokenPasteTokenType::NUMBER;
+                m_start = offset;
+                offset = static_cast<unsigned>(SkipNumber(input, offset, gamePrecompilerSemantics));
+                m_end = offset;
+                return;
+            }
+
             m_start = offset;
 
             const auto firstChar = input[offset++];
             const auto inputSize = input.size();
-            if (firstChar == '"')
+            if (firstChar == '\'' && gamePrecompilerSemantics)
+            {
+                // A literal token of the games, which cannot contain operators
+                m_type = TokenPasteTokenType::LITERAL;
+                for (; offset < inputSize; offset++)
+                {
+                    const auto c = input[offset];
+                    if (c == '\\')
+                        offset++; // Skip next char
+                    else if (c == '\'')
+                        break;
+                }
+
+                if (offset >= inputSize)
+                    throw ParsingException(TokenPos(*line.m_filename, line.m_line_number, static_cast<int>(linePos + 1)),
+                                           "Token-pasting operator cannot be used on unclosed literal");
+
+                offset++;
+            }
+            else if (firstChar == '"')
             {
                 m_type = TokenPasteTokenType::STRING;
                 for (; offset < inputSize; offset++)
@@ -883,13 +1151,13 @@ namespace
 
                 offset++;
             }
-            else if (isalpha(firstChar) || firstChar == '_')
+            else if (isalpha(static_cast<unsigned char>(firstChar)) || firstChar == '_')
             {
                 m_type = TokenPasteTokenType::IDENTIFIER;
                 for (; offset < inputSize; offset++)
                 {
                     const auto c = input[offset];
-                    if (!isalnum(c) && c != '_')
+                    if (!isalnum(static_cast<unsigned char>(c)) && c != '_')
                         break;
                 }
             }
@@ -913,7 +1181,8 @@ namespace
             }
             else
             {
-                assert(m_type == TokenPasteTokenType::IDENTIFIER || m_type == TokenPasteTokenType::SYMBOL);
+                assert(m_type == TokenPasteTokenType::IDENTIFIER || m_type == TokenPasteTokenType::NUMBER || m_type == TokenPasteTokenType::LITERAL
+                       || m_type == TokenPasteTokenType::SYMBOL);
                 out << std::string(input, m_start, m_end - m_start);
             }
         }
@@ -934,13 +1203,14 @@ namespace
     };
 } // namespace
 
-void DefinesStreamProxy::ProcessTokenPastingOperators(const ParserLine& line, const unsigned& linePos, std::string& input)
+void DefinesStreamProxy::ProcessTokenPastingOperators(const ParserLine& line, const unsigned& linePos, std::string& input, const bool gamePrecompilerSemantics)
 {
     std::ostringstream pasteOutput;
 
     std::ostringstream pasted;
     auto pasting = false;
     auto pastedIsString = false;
+    auto pastedType = TokenPasteTokenType::NONE;
     auto copyStart = 0u;
 
     auto pasteNext = false;
@@ -951,7 +1221,7 @@ void DefinesStreamProxy::ProcessTokenPastingOperators(const ParserLine& line, co
     {
         const auto c = input[i];
 
-        if (isspace(c) || c == DISABLED_IDENTIFIER_MARKER)
+        if (isspace(static_cast<unsigned char>(c)) || c == DISABLED_IDENTIFIER_MARKER)
         {
             i++;
             continue;
@@ -974,6 +1244,7 @@ void DefinesStreamProxy::ProcessTokenPastingOperators(const ParserLine& line, co
 
                 currentToken.EmitValue(pasted, input);
                 pastedIsString = currentToken.m_type == TokenPasteTokenType::STRING;
+                pastedType = currentToken.m_type;
                 copyStart = currentToken.m_end;
                 pasting = true;
             }
@@ -985,9 +1256,21 @@ void DefinesStreamProxy::ProcessTokenPastingOperators(const ParserLine& line, co
         }
         else
         {
-            currentToken.SetFromInput(line, linePos, input, i);
+            currentToken.SetFromInput(line, linePos, input, i, gamePrecompilerSemantics);
             if (pasteNext)
             {
+                // Like the games' PC_MergeTokens: a name merges with a name or number, a string with a string
+                if (gamePrecompilerSemantics
+                    && !(pastedType == TokenPasteTokenType::IDENTIFIER
+                         && (currentToken.m_type == TokenPasteTokenType::IDENTIFIER || currentToken.m_type == TokenPasteTokenType::NUMBER))
+                    && !(pastedType == TokenPasteTokenType::STRING && currentToken.m_type == TokenPasteTokenType::STRING))
+                {
+                    throw ParsingException(CreatePos(line, linePos),
+                                           std::format("Cannot merge \"{}\" with \"{}\"",
+                                                       pastedIsString ? std::format("\"{}\"", pasted.str()) : pasted.str(),
+                                                       std::string(input, currentToken.m_start, currentToken.m_end - currentToken.m_start)));
+                }
+
                 if (pastedIsString != (currentToken.m_type == TokenPasteTokenType::STRING))
                 {
                     throw ParsingException(TokenPos(*line.m_filename, line.m_line_number, static_cast<int>(linePos + 1)),
@@ -1022,7 +1305,7 @@ void DefinesStreamProxy::InsertMacroParameters(std::ostringstream& out,
                                                const Define* macro,
                                                const std::vector<std::string>& parameterValues,
                                                const std::vector<std::string>& expandedParameterValues,
-                                               const bool stringizeWithoutWhitespace)
+                                               const bool gamePrecompilerSemantics)
 {
     if (parameterValues.empty() || macro->m_parameter_positions.empty())
     {
@@ -1039,10 +1322,16 @@ void DefinesStreamProxy::InsertMacroParameters(std::ostringstream& out,
         if (parameterPosition.m_parameter_index < parameterValues.size())
         {
             const auto& value = parameterValues[parameterPosition.m_parameter_index];
+
+            // The games substitute tokens, so the value must not merge with the text around it
+            const auto position = parameterPosition.m_parameter_position;
+            if (gamePrecompilerSemantics && position > 0 && !isspace(static_cast<unsigned char>(macro->m_value[position - 1])))
+                out << ' ';
+
             if (parameterPosition.m_stringize)
             {
                 auto stringized = WithoutDisabledIdentifierMarkers(value);
-                if (stringizeWithoutWhitespace)
+                if (gamePrecompilerSemantics)
                     stringized = JoinTokensWithoutWhitespace(stringized);
                 out << '"' << utils::EscapeStringForQuotationMarks(stringized) << '"';
             }
@@ -1050,6 +1339,9 @@ void DefinesStreamProxy::InsertMacroParameters(std::ostringstream& out,
                 out << value;
             else
                 out << expandedParameterValues[parameterPosition.m_parameter_index];
+
+            if (gamePrecompilerSemantics && position < macro->m_value.size() && !isspace(static_cast<unsigned char>(macro->m_value[position])))
+                out << ' ';
         }
 
         lastPos = parameterPosition.m_parameter_position;
@@ -1075,7 +1367,7 @@ void DefinesStreamProxy::ExpandMacro(ParserLine& line,
 
         auto str = rawOutput.str();
         if (str.find("##") != std::string::npos)
-            ProcessTokenPastingOperators(line, linePos, str);
+            ProcessTokenPastingOperators(line, linePos, str, m_game_precompiler_semantics);
 
         out << str;
         return;
@@ -1093,7 +1385,7 @@ void DefinesStreamProxy::ExpandMacro(ParserLine& line,
         for (auto& value : pastedValues)
         {
             if (value.find("##") != std::string::npos)
-                ProcessTokenPastingOperators(line, linePos, value);
+                ProcessTokenPastingOperators(line, linePos, value, m_game_precompiler_semantics);
         }
         values = &pastedValues;
     }
@@ -1125,7 +1417,7 @@ void DefinesStreamProxy::ExpandMacro(ParserLine& line,
     ProcessNestedMacros(line, linePos, callstack, str);
 
     if (macro->m_contains_token_pasting_operators)
-        ProcessTokenPastingOperators(line, linePos, str);
+        ProcessTokenPastingOperators(line, linePos, str, m_game_precompiler_semantics);
 
     out << str;
 }
@@ -1171,8 +1463,9 @@ void DefinesStreamProxy::ContinueMacroParameters(
                 state.m_parameter_state = ParameterState::AFTER_COMMA;
             }
         }
-        else if (c == '(' || c == '[' || c == '{')
+        else if (c == '(' || (!m_game_precompiler_semantics && (c == '[' || c == '{')))
         {
+            // The games' PC_ReadDefineParms only nests parentheses
             state.m_parameter_state = ParameterState::AFTER_PARAM;
             state.m_bracket_depth.push(c);
             state.m_current_parameter << c;
@@ -1199,7 +1492,7 @@ void DefinesStreamProxy::ContinueMacroParameters(
                 state.m_parameter_state = ParameterState::NOT_IN_PARAMETERS;
             }
         }
-        else if (c == ']' || c == '}')
+        else if (!m_game_precompiler_semantics && (c == ']' || c == '}'))
         {
             if (!state.m_bracket_depth.empty())
             {
@@ -1212,7 +1505,7 @@ void DefinesStreamProxy::ContinueMacroParameters(
             state.m_parameter_state = ParameterState::AFTER_PARAM;
             state.m_current_parameter << c;
         }
-        else if (state.m_parameter_state == ParameterState::AFTER_PARAM || !isspace(c))
+        else if (state.m_parameter_state == ParameterState::AFTER_PARAM || !isspace(static_cast<unsigned char>(c)))
         {
             state.m_parameter_state = ParameterState::AFTER_PARAM;
             state.m_current_parameter << c;
@@ -1224,18 +1517,83 @@ void DefinesStreamProxy::ContinueMacroParameters(
 
 void DefinesStreamProxy::ContinueMultiLineMacro(ParserLine& line)
 {
-    auto pos = 0u;
-    ContinueMacroParameters(line, pos, m_multi_line_macro_parameters, line.m_line, pos);
+    auto& state = m_multi_line_macro_parameters;
+    if (m_game_precompiler_semantics)
+    {
+        // The games read parameters as tokens: a line break separates them and cannot be inside of a string (PS_ReadString)
+        if (state.m_in_string)
+            throw ParsingException(CreatePos(line, 0), "Newline inside of a string in macro parameters");
+        if (state.m_parameter_state == ParameterState::AFTER_PARAM)
+            state.m_current_parameter << ' ';
+    }
 
+    auto pos = 0u;
+    ContinueMacroParameters(line, pos, state, line.m_line, pos);
+    CompleteMultiLineMacro(line, pos);
+}
+
+void DefinesStreamProxy::ContinueWaitingForMacroParameters(ParserLine& line)
+{
+    // Like the games' PC_ReadDefineParms, the parameters of a macro can start on one of the next lines
+    if (line.IsEof())
+        throw ParsingException(m_waiting_macro_pos, std::format("Macro \"{}\" is used without parameters", m_current_macro->m_name));
+
+    auto pos = 0u;
+    while (pos < line.m_line.size() && isspace(static_cast<unsigned char>(line.m_line[pos])))
+        pos++;
+    if (pos >= line.m_line.size())
+        return;
+
+    m_waiting_for_macro_parameters = false;
+    const auto linePos = pos;
+    if (!ExtractParametersFromMacroUsage(line, linePos, m_multi_line_macro_parameters, line.m_line, pos))
+        throw ParsingException(m_waiting_macro_pos, std::format("Macro \"{}\" is used without parameters", m_current_macro->m_name));
+
+    CompleteMultiLineMacro(line, pos);
+}
+
+void DefinesStreamProxy::CheckParameterCount(const ParserLine& line,
+                                             const unsigned linePos,
+                                             const Define* macro,
+                                             const std::vector<std::string>& parameters) const
+{
+    // Like the games' PC_ReadDefineParms: too many parameters fail the expansion, missing parameters are empty
+    if (parameters.size() > macro->m_parameter_count)
+    {
+        throw ParsingException(CreatePos(line, linePos),
+                               std::format("Macro \"{}\" takes {} parameters but is used with {}", macro->m_name, macro->m_parameter_count, parameters.size()));
+    }
+
+    if (parameters.size() < macro->m_parameter_count)
+    {
+        con::warn("{} L{}: macro \"{}\" takes {} parameters but is used with {}, the game leaves the others empty",
+                  *line.m_filename,
+                  line.m_line_number,
+                  macro->m_name,
+                  macro->m_parameter_count,
+                  parameters.size());
+    }
+}
+
+void DefinesStreamProxy::CompleteMultiLineMacro(ParserLine& line, unsigned pos)
+{
     if (m_multi_line_macro_parameters.m_parameter_state == ParameterState::NOT_IN_PARAMETERS)
     {
+        if (m_game_precompiler_semantics)
+            CheckParameterCount(line, 0u, m_current_macro, m_multi_line_macro_parameters.m_parameters);
+
         std::ostringstream ss;
         std::vector<const Define*> callstack;
         ExpandMacro(line, pos, ss, callstack, m_current_macro, m_multi_line_macro_parameters.m_parameters);
         const auto expansionLength = static_cast<size_t>(ss.tellp());
 
         if (pos < line.m_line.size())
+        {
+            // The games keep tokens apart, the expansion must not merge with the text after it
+            if (m_game_precompiler_semantics && !isspace(static_cast<unsigned char>(line.m_line[pos])))
+                ss << ' ';
             ss << std::string(line.m_line, pos, line.m_line.size() - pos);
+        }
 
         line.m_line = ss.str();
 
@@ -1348,19 +1706,25 @@ void DefinesStreamProxy::ProcessMacrosLikeGamePrecompiler(ParserLine& line, cons
             activeExpansions.pop_back();
 
         std::vector<std::string> parameters;
-        if (macro->m_parameterized)
+
+        // Like PC_ExpandDefine, a macro that was defined with empty parentheses does not read any
+        if (macro->m_parameterized && macro->m_parameter_count > 0)
         {
             const auto identifierEnd = pos;
             if (!ExtractParametersFromMacroUsage(line, defineStart, m_multi_line_macro_parameters, line.m_line, pos))
             {
-                // The games fail on a function-like macro without parameters. Parameters on the next line are not supported.
+                // The games fail on a function-like macro without parameters, which may start on one of the next lines
                 auto nextCharPos = identifierEnd;
                 while (nextCharPos < line.m_line.size() && isspace(static_cast<unsigned char>(line.m_line[nextCharPos])))
                     nextCharPos++;
                 if (nextCharPos < line.m_line.size())
                     throw ParsingException(CreatePos(line, defineStart), std::format("Macro \"{}\" is used without parameters", macro->m_name));
 
-                continue;
+                m_current_macro = macro;
+                m_waiting_for_macro_parameters = true;
+                m_waiting_macro_pos = CreatePos(line, defineStart);
+                line.m_line.erase(defineStart);
+                return;
             }
 
             if (m_multi_line_macro_parameters.m_parameter_state != ParameterState::NOT_IN_PARAMETERS)
@@ -1372,6 +1736,7 @@ void DefinesStreamProxy::ProcessMacrosLikeGamePrecompiler(ParserLine& line, cons
             }
 
             parameters = std::move(m_multi_line_macro_parameters.m_parameters);
+            CheckParameterCount(line, defineStart, macro, parameters);
         }
 
         // An expansion that ends inside of the parameters of this macro is complete
@@ -1393,7 +1758,13 @@ void DefinesStreamProxy::ProcessMacrosLikeGamePrecompiler(ParserLine& line, cons
         auto expansionLinePos = defineStart;
         ExpandMacro(line, expansionLinePos, expansion, callstack, macro, parameters);
 
-        const auto expandedValue = expansion.str();
+        // The games keep tokens apart, the expansion must not merge with the text around it
+        auto expandedValue = expansion.str();
+        if (pos < line.m_line.size() && !isspace(static_cast<unsigned char>(line.m_line[pos])))
+            expandedValue += ' ';
+        if (defineStart > 0 && !isspace(static_cast<unsigned char>(line.m_line[defineStart - 1])))
+            expandedValue.insert(0, 1, ' ');
+
         const auto usageLength = pos - defineStart;
         line.m_line.replace(defineStart, usageLength, expandedValue);
         if (line.m_line.size() > MAX_GAME_PRECOMPILER_LINE_LENGTH)
@@ -1489,6 +1860,9 @@ ParserLine DefinesStreamProxy::NextLine()
 
     while (true)
     {
+        if (m_game_precompiler_semantics)
+            TrackFileOfLine(line);
+
         if (m_in_define)
         {
             auto currentPos = 0uz;
@@ -1507,6 +1881,11 @@ ParserLine DefinesStreamProxy::NextLine()
             }
 
             line = m_stream->NextLine();
+        }
+        else if (m_waiting_for_macro_parameters)
+        {
+            ContinueWaitingForMacroParameters(line);
+            return line;
         }
         else if (m_multi_line_macro_parameters.m_parameter_state != ParameterState::NOT_IN_PARAMETERS)
         {

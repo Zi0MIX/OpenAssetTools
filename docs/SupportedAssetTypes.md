@@ -232,18 +232,35 @@ T5 menus and localized strings:
 
 - A zone definition entry `menulist,<name>` compiles a `.txt` menu list or a single `.menu` file into a `MenuList` and one
   `menuDef_t` for each menu in it. Rows of the Mod Tools' `menufile` type become `menulist` rows.
-- Macros are expanded like the game's precompiler, not like a C preprocessor: macro arguments are substituted without
-  being expanded first, stringizing joins the tokens of an argument without whitespace, the result of an expansion is read
-  again together with the text that follows it, and names inside of single quotes are not expanded. Like in the game,
-  a `\` inside of a macro definition always continues it and is dropped, the line following an included file whose last
-  line ends with `\` continues that definition even when it is an `#include`, and a `//` comment ending with `\` does not
-  continue on the next line. Include paths may use either slash and repeated separators count as one; expressions from
-  included files keep the path with single backslashes for debugging, like the game's. A macro that keeps expanding into
-  itself and a file that includes itself are errors (the game hangs or refuses to load them).
+- Comments are removed before anything else is read, like the game does for menu files, included files and menu lists:
+  quotes do not protect a comment (`"http://..."` ends at the `//`), a block comment joins the text around it
+  (`1/* */2` is `12`) and ends with the file it starts in. A NUL character, where the game stops reading, is an error.
+- Macros are expanded like the game's precompiler, not like a C preprocessor:
+  - Macro arguments are substituted without being expanded first, stringizing joins the tokens of an argument without
+    whitespace, and the result of an expansion is read again together with the text that follows it.
+  - Names inside of numbers (read like the game reads them, so `0x1F` is `0x1` followed by `F`) and inside of single
+    quotes are not expanded. Substituted arguments and expansions stay separate tokens from the text around them.
+  - `##` merges a name with a name or a number and a string with a string. Other merges fail in the game and are errors.
+  - The parameters of a macro may start on a later line. Only parentheses nest inside of them. A macro defined with
+    empty parentheses takes no parameters. Too many parameters are an error, too few a warning (the missing ones are
+    empty), and a macro with parameters used without any is an error.
+  - A `\` inside of a macro definition always continues it and is dropped. The line following an included file whose
+    last line ends with `\` continues that definition even when it is an `#include`, and a `//` comment ending with `\`
+    does not continue on the next line.
+- Precompiler directives behave like the game's. Conditional blocks end with the file they start in (a missing `#endif`
+  is a warning). `#pragma` is ignored with a warning, like the game. `#error` in an active block, `#line`, `#eval`,
+  `#evalfloat`, unknown directives and a directive expanded from a macro fail in the game and are errors. The game runs a
+  directive after the text before it on the same line; that is not supported and is an error. Text after an `#include`
+  on the same line (such as the `;` that many menus end includes with) is read after the included file, like the game.
+- Include paths may use either slash and repeated separators count as one. Expressions from included files keep the
+  path with single backslashes for debugging, like the game's. A file that includes itself, a macro that refers to itself
+  (the game removes the reference with an error) and macros that keep expanding into each other (the game hangs) are
+  errors.
 - Unlike the game, which skips what it cannot load, the compiler reports an error for problems the game would hide at
   runtime: a menu file of a menu list that cannot be found, a material that cannot be found, a parse error inside of a
   `menuDef`, the precompiler directives `$evalint` and `$evalfloat` (which no menu uses), visibility bits outside of 0 to 63,
-  list boxes that need more than 16 MiB of rows, a menu list file of 32 KiB or more and a menu list with more than 512 menus.
+  list boxes that need more than 16 MiB of rows, a menu list file of 32 KiB or more and a menu list with more than 512
+  menus. Like the game, the 512 menus count every menu parsed, including menus with the name of an earlier one.
 - Problems the game deliberately tolerates are warnings: a `visible when` expression that cannot be compiled (the game uses
   the number value of the keyword instead), numbers of `elementtype` and the optional alignment of list box columns that
   cannot be parsed, malformed expressions such as a missing operand (the game compiles them as they are) and anything after

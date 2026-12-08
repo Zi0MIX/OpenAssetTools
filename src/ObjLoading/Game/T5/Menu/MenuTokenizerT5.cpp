@@ -617,6 +617,14 @@ bool MenuTokenizer::ReadToken(MenuToken& token)
     if (m_error || !ReadRawToken(token))
         return false;
 
+    // Like the precompiler, "#" starts a directive wherever it appears. The preprocessor handles directives at the start of a line,
+    // so one left here comes from a macro expansion and cannot be run
+    if (token.m_type == MenuTokenType::PUNCTUATION && token.m_string[0] == '#')
+    {
+        ReportError("a precompiler directive inside of a macro expansion is not supported");
+        return false;
+    }
+
     // Like the precompiler, "$" starts a directive. Its only directives "$evalint(...)" and "$evalfloat(...)" are not used by any menu.
     if (token.m_type == MenuTokenType::PUNCTUATION && token.m_string[0] == '$')
     {

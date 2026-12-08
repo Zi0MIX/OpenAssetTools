@@ -1,5 +1,7 @@
 #include "AbstractDirectiveStreamProxy.h"
 
+#include "Parsing/ParsingException.h"
+
 TokenPos AbstractDirectiveStreamProxy::CreatePos(const ParserLine& line, const size_t position)
 {
     return TokenPos(*line.m_filename, line.m_line_number, static_cast<int>(position + 1));
@@ -92,17 +94,50 @@ bool AbstractDirectiveStreamProxy::MatchNextString(const ParserLine& line, size_
     return SkipWhitespace(line, position) && MatchString(line, position, str, len);
 }
 
-bool AbstractDirectiveStreamProxy::FindDirective(const ParserLine& line, size_t& directiveStartPosition, size_t& directiveEndPos)
+void AbstractDirectiveStreamProxy::RejectTextBeforeDirective(const ParserLine& line, const size_t directiveStartPosition)
+{
+    if (line.m_line.find_first_not_of(" \t\r\n\v\f") < directiveStartPosition)
+        throw ParsingException(CreatePos(line, directiveStartPosition), "Text before a precompiler directive on the same line is not supported");
+}
+
+bool AbstractDirectiveStreamProxy::FindDirective(const ParserLine& line,
+                                                 size_t& directiveStartPosition,
+                                                 size_t& directiveEndPos,
+                                                 const bool singleQuoteLiterals)
 {
     directiveStartPosition = 0;
+    char stringQuote = 0;
+    auto escaped = false;
     for (; directiveStartPosition < line.m_line.size(); directiveStartPosition++)
     {
         const auto c = line.m_line[directiveStartPosition];
 
-        if (isspace(c))
+        // A "#" inside of a string does not start a directive
+        if (stringQuote)
+        {
+            if (escaped)
+                escaped = false;
+            else if (c == '\\')
+                escaped = true;
+            else if (c == stringQuote)
+                stringQuote = 0;
+            continue;
+        }
+
+        if (c == '"' || (c == '\'' && singleQuoteLiterals))
+        {
+            stringQuote = c;
+            continue;
+        }
+
+        if (isspace(static_cast<unsigned char>(c)))
             continue;
 
         if (c != '#')
+            continue;
+
+        // Neither does the start of a hash string like #"name"
+        if (directiveStartPosition + 1 < line.m_line.size() && line.m_line[directiveStartPosition + 1] == '"')
             continue;
 
         directiveEndPos = directiveStartPosition + 1;
@@ -110,7 +145,7 @@ bool AbstractDirectiveStreamProxy::FindDirective(const ParserLine& line, size_t&
         {
             const auto c2 = line.m_line[directiveEndPos];
 
-            if (isspace(c2))
+            if (isspace(static_cast<unsigned char>(c2)))
                 break;
         }
 
