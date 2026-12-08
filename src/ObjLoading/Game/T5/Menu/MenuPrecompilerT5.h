@@ -93,6 +93,11 @@ namespace menu::t5
             IndentType m_type;
             Skip m_skip;
             unsigned m_script_id;
+
+            // Whether the file that opened the block ended without closing it. The game then keeps a pointer to the freed file,
+            // which only a file read later can match again if it is put at the same address.
+            bool m_leaked;
+            unsigned m_leaked_before_script_id;
         };
 
         struct Script
@@ -115,7 +120,8 @@ namespace menu::t5
         [[nodiscard]] const Define* FindDefine(const std::string& name) const;
 
         void PushIndent(IndentType type, Skip skip);
-        void PopIndent(std::optional<IndentType>& type, Skip& skip);
+        bool PopIndent(std::optional<IndentType>& type, Skip& skip);
+        bool CurrentScriptOwnsLastIndent(bool& owns);
         [[nodiscard]] unsigned CurrentScriptId() const;
 
         bool ReadDirective();

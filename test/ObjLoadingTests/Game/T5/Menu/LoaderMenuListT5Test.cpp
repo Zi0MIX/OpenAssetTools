@@ -1103,6 +1103,46 @@ namespace
         CHECK(menuList->Asset()->menus[0]->window.name == "valid"s);
     }
 
+    TEST_CASE("LoaderMenuListT5: A conditional block an included file with comments leaves open applies to the including file",
+              "[t5][menu][assetloader]")
+    {
+        // Like vanilla ui_mp/game_options.inc, which never closes its #ifndef A_BUTTON_OFFSET_X.
+        // EndOfScript is false for files that contained comments, so the game does not close the block at the end of the file.
+        const auto [condition, menuCount] = GENERATE(std::pair<std::string, unsigned>{"#ifndef NOT_DEFINED", 1u}, std::pair<std::string, unsigned>{"#if 0", 0u});
+
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/leak.inc", condition + " // comment\n#define MENU_NAME \"leaked\"\n");
+        test.m_search_path.AddFileData("ui/leak.menu",
+                                       "{\n"
+                                       "#include \"ui/leak.inc\"\n"
+                                       "menuDef { name MENU_NAME }\n"
+                                       "}\n");
+
+        const auto* menuList = test.Load("ui/leak.menu");
+        REQUIRE(menuList);
+        REQUIRE(menuList->Asset()->menuCount == menuCount);
+        if (menuCount > 0)
+            CHECK(menuList->Asset()->menus[0]->window.name == "leaked"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on closing a conditional block an included file with comments left open", "[t5][menu][assetloader]")
+    {
+        // The block still belongs to the freed file, so the including file cannot close it.
+        // Whether a file included later can close it depends on where the game puts that file in memory.
+        const auto [menuText, otherText] = GENERATE(std::pair<std::string, std::string>{"#include \"ui/leak.inc\"\n#endif\n{ }\n", ""},
+                                                    std::pair<std::string, std::string>{"#include \"ui/leak.inc\"\n#include \"ui/other.inc\"\n{ }\n",
+                                                                                        "#endif\n"},
+                                                    std::pair<std::string, std::string>{"#include \"ui/leak.inc\"\n#include \"ui/other.inc\"\n{ }\n",
+                                                                                        "#define OTHER\n"});
+
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/leak.inc", "#ifndef NOT_DEFINED // comment\n");
+        test.m_search_path.AddFileData("ui/other.inc", otherText);
+        test.m_search_path.AddFileData("ui/leak.menu", menuText);
+
+        CHECK_FALSE(test.Load("ui/leak.menu"));
+    }
+
     TEST_CASE("LoaderMenuListT5: Included files cannot end conditional blocks of the including file", "[t5][menu][assetloader]")
     {
         MenuTestContext test;
