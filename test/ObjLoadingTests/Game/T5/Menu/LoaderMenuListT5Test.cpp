@@ -1219,6 +1219,56 @@ namespace
         CHECK_FALSE(test.Load("ui/cut.menu"));
     }
 
+    TEST_CASE("LoaderMenuListT5: Menu lists read tokens like Com_Parse", "[t5][menu][assetloader]")
+    {
+        // Strings unescape \" and \\, and tokens without quotes end only at white space
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/list.txt", "{ loadMenu { \"ui\\\\a.menu\" ui/b.menu } }");
+        test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+        test.m_search_path.AddFileData("ui/b.menu", "{ menuDef { name \"b\" } }");
+
+        const auto* menuList = test.Load("ui/list.txt");
+        REQUIRE(menuList);
+        REQUIRE(menuList->Asset()->menuCount == 2);
+        CHECK(menuList->Asset()->menus[0]->window.name == "a"s);
+        CHECK(menuList->Asset()->menus[1]->window.name == "b"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Braces and quotes without white space are part of a menu list token", "[t5][menu][assetloader]")
+    {
+        // The token after loadMenu is {"ui/a.menu"}, which starts with "{" like Load_Menu expects. The following "}" ends the block.
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/list.txt", "{ loadMenu {\"ui/a.menu\"} }");
+        test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+
+        const auto* menuList = test.Load("ui/list.txt");
+        REQUIRE(menuList);
+        CHECK(menuList->Asset()->menuCount == 0);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Menu lists end at an empty string and at tokens starting with a closing brace", "[t5][menu][assetloader]")
+    {
+        const std::string listText = GENERATE("{ \"\" loadMenu { \"ui/b.menu\" } }", "{ }x loadMenu { \"ui/b.menu\" } }");
+
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/list.txt", listText);
+        test.m_search_path.AddFileData("ui/b.menu", "{ menuDef { name \"b\" } }");
+
+        const auto* menuList = test.Load("ui/list.txt");
+        REQUIRE(menuList);
+        CHECK(menuList->Asset()->menuCount == 0);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on an empty string inside of a loadMenu block", "[t5][menu][assetloader]")
+    {
+        // Load_Menu stops at the empty string, and with it the whole menu list
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/list.txt", "{ loadMenu { \"ui/a.menu\" \"\" \"ui/a.menu\" } }");
+        test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+
+        CHECK_FALSE(test.Load("ui/list.txt"));
+    }
+
     TEST_CASE("LoaderMenuListT5: Block comments of menu lists keep their newlines", "[t5][menu][assetloader]")
     {
         // Like Com_Compress, "load/*\n*/Menu" stays two tokens, so nothing is loaded

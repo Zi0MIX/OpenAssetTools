@@ -8,7 +8,6 @@
 #include "Utils/StringUtils.h"
 
 #include <algorithm>
-#include <cstdint>
 #include <format>
 #include <iterator>
 #include <optional>
@@ -68,49 +67,93 @@ namespace
         auto unclosedBlockComment = false;
         const auto text = menu::t5::RemoveComments(rawText, unclosedBlockComment);
 
-        // Tokens are read one at a time like the game's Com_Parse, which never reads past the closing "}" of the list
-        enum class TokenResult : std::uint8_t
-        {
-            TOKEN,
-            END,
-            ERROR
-        };
+        // Tokens are read one at a time like the game's Com_ParseExt in its default space delimited mode,
+        // which never reads past the end of the list
         auto pos = 0uz;
-        const auto readToken = [&](std::string& token)
+        auto reachedEnd = false;
+        const auto readToken = [&]
         {
-            while (pos < text.size() && static_cast<signed char>(text[pos]) <= ' ')
-                pos++;
+            // The game keeps at most this many characters of a token and drops the rest
+            constexpr auto MAX_TOKEN_CHARS = 1023uz;
 
-            if (pos >= text.size())
-                return TokenResult::END;
-
-            const auto c = text[pos];
-            if (c == '"')
+            std::string token;
+            const auto append = [&token](const char c)
             {
-                const auto end = text.find('"', pos + 1);
-                if (end == std::string::npos)
+                if (token.size() < MAX_TOKEN_CHARS)
+                    token += c;
+            };
+
+            while (true)
+            {
+                while (pos < text.size() && static_cast<signed char>(text[pos]) <= ' ')
+                    pos++;
+
+                if (text.compare(pos, 2, "//") == 0)
                 {
-                    con::error("{}: missing closing quote", fileName);
-                    return TokenResult::ERROR;
+                    while (pos < text.size() && text[pos] != '\n')
+                        pos++;
+                    continue;
                 }
 
-                token = text.substr(pos + 1, end - pos - 1);
-                pos = end + 1;
-                return TokenResult::TOKEN;
+                if (text.compare(pos, 2, "/*") == 0)
+                {
+                    const auto end = text.find("*/", pos);
+                    pos = end == std::string::npos ? text.size() : end + 2;
+                    continue;
+                }
+
+                break;
             }
 
-            if (c == '{' || c == '}')
+            reachedEnd = pos >= text.size();
+            if (reachedEnd)
+                return token;
+
+            const auto c = text[pos++];
+            if (c == '"')
             {
-                token = std::string(1, c);
-                pos++;
-                return TokenResult::TOKEN;
+                // A string ends at the closing quote or the end of the file. Only \" and \\ are escapes.
+                while (pos < text.size())
+                {
+                    auto sc = text[pos++];
+                    if (sc == '\\' && pos < text.size() && (text[pos] == '"' || text[pos] == '\\'))
+                        sc = text[pos++];
+                    else if (sc == '"')
+                        break;
+
+                    append(sc);
+                }
+            }
+            else if (c == '\xFF')
+            {
+                while (pos < text.size())
+                {
+                    const auto hc = text[pos++];
+                    if (hc == '\xFF')
+                        break;
+
+                    append(hc);
+                }
+            }
+            else
+            {
+                // Without quotes everything up to the next white space is one token, including braces and quotes
+                append(c);
+                while (pos < text.size() && static_cast<signed char>(text[pos]) > ' ')
+                    append(text[pos++]);
             }
 
-            const auto start = pos;
-            while (pos < text.size() && static_cast<signed char>(text[pos]) > ' ' && text[pos] != '{' && text[pos] != '}' && text[pos] != '"')
-                pos++;
-            token = text.substr(start, pos - start);
-            return TokenResult::TOKEN;
+            return token;
+        };
+        const auto hasMoreText = [&]
+        {
+            return unclosedBlockComment
+                   || std::ranges::any_of(text.begin() + static_cast<std::ptrdiff_t>(pos),
+                                          text.end(),
+                                          [](const char rc)
+                                          {
+                                              return static_cast<signed char>(rc) > ' ';
+                                          });
         };
         const auto reportUnexpectedEnd = [&](const char* expected)
         {
@@ -121,24 +164,20 @@ namespace
         };
 
         std::vector<std::string> menuFiles;
-        std::string token;
         while (true)
         {
-            auto result = readToken(token);
-            if (result == TokenResult::ERROR)
-                return std::nullopt;
-            if (result == TokenResult::END)
-                break;
-
-            if (token == "}")
+            // Like UI_LoadMenus_LoadObj: the list ends at the end of the file, at an empty string and at a token starting with "}"
+            auto token = readToken();
+            if (token.empty())
             {
-                const auto rest = std::ranges::find_if(text.begin() + static_cast<std::ptrdiff_t>(pos),
-                                                       text.end(),
-                                                       [](const char rc)
-                                                       {
-                                                           return static_cast<signed char>(rc) > ' ';
-                                                       });
-                if (rest != text.end() || unclosedBlockComment)
+                if (!reachedEnd && hasMoreText())
+                    con::warn("{}: ignoring everything after an empty string like the game does", fileName);
+                break;
+            }
+
+            if (token[0] == '}')
+            {
+                if (token.size() > 1 || hasMoreText())
                     con::warn("{}: ignoring everything after the closing '}}' like the game does", fileName);
                 break;
             }
@@ -146,32 +185,33 @@ namespace
             if (!utils::StringEqualsIgnoreCase(token, "loadmenu"))
                 continue;
 
-            result = readToken(token);
-            if (result == TokenResult::ERROR)
-                return std::nullopt;
-            if (result == TokenResult::END || token != "{")
+            // Like Load_Menu, which only checks the first character of the token after loadMenu
+            token = readToken();
+            if (token.empty() || token[0] != '{')
             {
-                if (result == TokenResult::END)
+                if (reachedEnd)
                     reportUnexpectedEnd("expected '{' after loadMenu");
                 else
-                    con::error("{}: expected '{{' after loadMenu", fileName);
+                    con::error("{}: expected '{{' after loadMenu, the game stops reading the menu list here", fileName);
                 return std::nullopt;
             }
 
             while (true)
             {
-                result = readToken(token);
-                if (result == TokenResult::ERROR)
-                    return std::nullopt;
-                if (result == TokenResult::END)
-                {
-                    reportUnexpectedEnd("missing '}' at the end of a loadMenu block");
-                    return std::nullopt;
-                }
-                if (token == "}")
+                token = readToken();
+                if (utils::StringEqualsIgnoreCase(token, "}"))
                     break;
 
-                menuFiles.emplace_back(token);
+                if (token.empty())
+                {
+                    if (reachedEnd)
+                        reportUnexpectedEnd("missing '}' at the end of a loadMenu block");
+                    else
+                        con::error("{}: empty string in a loadMenu block, the game stops reading the menu list here", fileName);
+                    return std::nullopt;
+                }
+
+                menuFiles.emplace_back(std::move(token));
             }
         }
 
@@ -267,7 +307,10 @@ namespace
             SearchPathOpenFile file;
             if (!openStream)
             {
-                file = m_search_path.Open(menuFilePath);
+                // The game's file system accepts either slash
+                std::string openPath(menuFilePath);
+                std::ranges::replace(openPath, '\\', '/');
+                file = m_search_path.Open(openPath);
                 if (!file.IsOpen())
                 {
                     con::error("Could not open menu file \"{}\"", menuFilePath);
