@@ -4,6 +4,7 @@
 #include "Utils/StringUtils.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <format>
 
