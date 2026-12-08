@@ -604,13 +604,17 @@ namespace
 
     TEST_CASE("LoaderMenuListT5: A block comment ends with its file", "[t5][menu][assetloader]")
     {
+        // Like Com_Compress, which removes comments from each file on its own before it is read
         MenuTestContext test;
         test.m_search_path.AddFileData("ui/unclosed.inc", "/* the game ignores the rest of this file\n");
         test.m_search_path.AddFileData("ui/unclosed.menu",
                                        "#include \"ui/unclosed.inc\"\n"
                                        "{ menuDef { name \"after\" } }\n");
 
-        CHECK_FALSE(test.Load("ui/unclosed.menu"));
+        const auto* menuList = test.Load("ui/unclosed.menu");
+        REQUIRE(menuList);
+        REQUIRE(menuList->Asset()->menuCount == 1);
+        CHECK(menuList->Asset()->menus[0]->window.name == "after"s);
     }
 
     TEST_CASE("LoaderMenuListT5: Expressions of included files keep the file name like the game", "[t5][menu][assetloader]")
@@ -645,12 +649,28 @@ namespace
         CHECK(menu->window.name == "after_comment"s);
     }
 
-    TEST_CASE("LoaderMenuListT5: Fails on precompiler directives", "[t5][menu][assetloader]")
+    TEST_CASE("LoaderMenuListT5: Evaluates dollar directives like the game's precompiler", "[t5][menu][assetloader]")
     {
-        const std::string itemText = GENERATE("rect $evalint(1 + 2) 0 10 10", "rect $evalfloat(1.5) 0 10 10", "rect $unknown 0 10 10");
+        // Like PC_DollarDirective_evalint and PC_DollarDirective_evalfloat, which put a minus token before negative values
+        // without removing the sign of the value, so that PC_Int_Parse and PC_Float_Parse negate it again
+        const auto [itemText, x] = GENERATE(std::pair<std::string, float>{"rect $evalint(1 + 2 * 3) 0 10 10", 7.0f},
+                                            std::pair<std::string, float>{"rect $evalint(7 / 2) 0 10 10", 3.0f},
+                                            std::pair<std::string, float>{"rect $evalint(1 - 3) 0 10 10", 2.0f},
+                                            std::pair<std::string, float>{"rect $evalfloat(1.5) 0 10 10", 1.5f},
+                                            std::pair<std::string, float>{"rect $evalfloat(7 / 2) 0 10 10", 3.5f},
+                                            std::pair<std::string, float>{"rect $evalfloat(0.5 - 2) 0 10 10", 1.5f});
 
         MenuTestContext test;
-        CHECK_FALSE(test.LoadSingleItem(itemText));
+        const auto* item = test.LoadSingleItem(itemText);
+        REQUIRE(item);
+        CHECK(item->window.rectClient.x == Catch::Approx(x));
+        CHECK(item->window.rectClient.w == Catch::Approx(10.0f));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on unknown dollar directives", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        CHECK_FALSE(test.LoadSingleItem("rect $unknown 0 10 10"));
     }
 
     TEST_CASE("LoaderMenuListT5: Compiles expressions to the engine's operator order", "[t5][menu][assetloader]")
@@ -975,15 +995,40 @@ namespace
     {
         // Like vanilla and mod menus that end include directives with a semicolon, which the game skips
         MenuTestContext test;
-        test.m_search_path.AddFileData("ui/names.inc", "#define MENU_NAME \"included\"\n");
+        test.m_search_path.AddFileData("ui/names.inc", "#define MENU_NAME \"included\"\n#undef UNUSED\n");
         test.m_search_path.AddFileData("ui/after.menu",
-                                       "#include \"ui/names.inc\"; menuDef { name MENU_NAME }\n"
-                                       "{ }\n");
+                                       "#include \"ui/names.inc\"; { menuDef { name MENU_NAME } }\n");
 
         const auto* menuList = test.Load("ui/after.menu");
         REQUIRE(menuList);
         REQUIRE(menuList->Asset()->menuCount == 1);
         CHECK(menuList->Asset()->menus[0]->window.name == "included"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: A definition at the end of an included file continues on the line of the include", "[t5][menu][assetloader]")
+    {
+        // Like PC_ReadSourceToken, which returns to the including file without counting a line break
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/names.inc", "#define MENU_BODY name\n");
+        test.m_search_path.AddFileData("ui/after.menu",
+                                       "#include \"ui/names.inc\" continued\n"
+                                       "{ menuDef { MENU_BODY } }\n");
+
+        const auto* menuList = test.Load("ui/after.menu");
+        REQUIRE(menuList);
+        REQUIRE(menuList->Asset()->menuCount == 1);
+        CHECK(menuList->Asset()->menus[0]->window.name == "continued"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on a definition at the end of an included file that continues with its own name", "[t5][menu][assetloader]")
+    {
+        // The game reports "recursive define (removed recursion)" as an error
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/names.inc", "#define MENU_NAME \"included\"\n");
+        test.m_search_path.AddFileData("ui/after.menu",
+                                       "#include \"ui/names.inc\" { menuDef { name MENU_NAME } }\n");
+
+        CHECK_FALSE(test.Load("ui/after.menu"));
     }
 
     TEST_CASE("LoaderMenuListT5: Macro parameters can start on the next line", "[t5][menu][assetloader]")
@@ -999,7 +1044,7 @@ namespace
     TEST_CASE("LoaderMenuListT5: Fails on directives the game fails on", "[t5][menu][assetloader]")
     {
         const auto menuText = GENERATE(std::string("menuDef { name \"before\" }\n#error stop\nmenuDef { name \"after\" }"),
-                                       std::string("#define HASH #\nmenuDef { name \"m\" } HASH define X"),
+                                       std::string("menuDef { name \"m\" }\n#line 10\n"),
                                        std::string("#define TOO_MANY(a) name a\nmenuDef { TOO_MANY(\"m\", \"x\") }"));
 
         MenuTestContext test;
@@ -1026,11 +1071,26 @@ namespace
         CHECK(menuList->Asset()->menus[0]->window.name == "outer"s);
     }
 
-    TEST_CASE("LoaderMenuListT5: An include right after a file with an unclosed conditional block is read", "[t5][menu][assetloader]")
+    TEST_CASE("LoaderMenuListT5: A conditional block opened by the last line of an included file belongs to the including file", "[t5][menu][assetloader]")
     {
-        // The conditional block of open.inc ends with it, so the next include of the including file applies
+        // PC_Evaluate reads past the end of open.inc before the block is pushed, so the block skips the rest of two.menu
         MenuTestContext test;
         test.m_search_path.AddFileData("ui/open.inc", "#if 0\n");
+        test.m_search_path.AddFileData("ui/valid.inc", "#define MENU_NAME \"valid\"\n");
+        test.m_search_path.AddFileData("ui/two.menu",
+                                       "#include \"ui/open.inc\"\n"
+                                       "#include \"ui/valid.inc\"\n"
+                                       "{ menuDef { name MENU_NAME } }\n");
+
+        const auto* menuList = test.Load("ui/two.menu");
+        REQUIRE(menuList);
+        CHECK(menuList->Asset()->menuCount == 0);
+    }
+
+    TEST_CASE("LoaderMenuListT5: A conditional block an included file leaves open ends with it", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/open.inc", "#if 0\n#define UNUSED\n");
         test.m_search_path.AddFileData("ui/valid.inc", "#define MENU_NAME \"valid\"\n");
         test.m_search_path.AddFileData("ui/two.menu",
                                        "#include \"ui/open.inc\"\n"
@@ -1093,7 +1153,7 @@ namespace
         test.m_search_path.AddFileData("ui/e.inc", "#define E_NAME \"from_e\"\n");
         test.m_search_path.AddFileData("ui/nested.menu",
                                        "#include \"ui/b.inc\" { menuDef { name \"from_a\" } }\n"
-                                       "#include \"ui/d.inc\" #include \"ui/e.inc\"\n"
+                                       "#include \"ui/d.inc\"\n#include \"ui/e.inc\"\n"
                                        "{ menuDef { name D_NAME } menuDef { name E_NAME } }");
 
         const auto* menuList = test.Load("ui/nested.menu");

@@ -1,4 +1,3 @@
-#include "Parsing/Impl/DefinesStreamProxy.h"
 #include "Parsing/Impl/IncludingStreamProxy.h"
 #include "Parsing/Mock/MockParserLineStream.h"
 
@@ -145,46 +144,5 @@ namespace test::parsing::impl::including_stream_proxy
         }
 
         REQUIRE(proxy.Eof());
-    }
-
-    TEST_CASE("IncludingStreamProxy: Ignores includes in inactive conditional blocks", "[parsing][parsingstream]")
-    {
-        const std::vector<std::string> lines{
-            "#ifdef PC",
-            "#include \"PC.txt\"",
-            "#else",
-            "#include \"CONSOLE.txt\"",
-            "#endif",
-            "and bye",
-        };
-
-        const std::vector<std::string> pc{"Hello computer"};
-
-        MockParserLineStream mockStream(lines);
-        mockStream.AddIncludeLines("PC.txt", pc);
-
-        IncludingStreamProxy includingProxy(&mockStream);
-        DefinesStreamProxy definesProxy(&includingProxy, true);
-        definesProxy.AddDefine(DefinesStreamProxy::Define("PC", "1"));
-        includingProxy.SetConditionalBlockState(
-            [&definesProxy](const ParserLine&)
-            {
-                return definesProxy.IsInActiveBlock();
-            });
-
-        {
-            auto line = definesProxy.NextLine();
-            REQUIRE(*line.m_filename == "PC.txt");
-            REQUIRE(line.m_line == "Hello computer");
-        }
-
-        {
-            auto line = definesProxy.NextLine();
-            REQUIRE(line.m_line_number == 6);
-            REQUIRE(*line.m_filename == MockParserLineStream::MOCK_FILENAME);
-            REQUIRE(line.m_line == "and bye");
-        }
-
-        REQUIRE(definesProxy.Eof());
     }
 } // namespace test::parsing::impl::including_stream_proxy

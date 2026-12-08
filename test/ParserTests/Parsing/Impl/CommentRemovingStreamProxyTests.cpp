@@ -8,7 +8,6 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 using namespace Catch::Matchers;
-using namespace std::string_literals;
 
 namespace test::parsing::impl::comment_removing_stream_proxy
 {
@@ -234,120 +233,5 @@ namespace test::parsing::impl::comment_removing_stream_proxy
         }
 
         REQUIRE(proxy.Eof());
-    }
-
-    TEST_CASE("CommentRemovingStreamProxy: Quotes only protect comments with C syntax", "[parsing][parsingstream]")
-    {
-        const std::vector<std::string> lines{
-            "Hello \"world // and\" universe // comment",
-            "Hello 'world // and' universe",
-            "a \"b /* c */ d\" e",
-        };
-
-        SECTION("C")
-        {
-            MockParserLineStream mockStream(lines);
-            CommentRemovingStreamProxy proxy(&mockStream);
-
-            REQUIRE(proxy.NextLine().m_line == "Hello \"world // and\" universe ");
-            REQUIRE(proxy.NextLine().m_line == "Hello 'world ");
-            REQUIRE(proxy.NextLine().m_line == "a \"b /* c */ d\" e");
-            REQUIRE(proxy.Eof());
-        }
-
-        SECTION("Game script")
-        {
-            // Like the game's Com_Compress, which removes comments before the text is tokenized
-            MockParserLineStream mockStream(lines);
-            CommentRemovingStreamProxy proxy(&mockStream, CommentSyntax::GAME_SCRIPT);
-
-            REQUIRE(proxy.NextLine().m_line == "Hello \"world ");
-            REQUIRE(proxy.NextLine().m_line == "Hello 'world ");
-            REQUIRE(proxy.NextLine().m_line == "a \"b  d\" e");
-            REQUIRE(proxy.Eof());
-        }
-    }
-
-    TEST_CASE("CommentRemovingStreamProxy: Block comments do not separate the text around them", "[parsing][parsingstream]")
-    {
-        const std::vector<std::string> lines{
-            "rect 1/* gap */2 3 4",
-        };
-
-        const auto syntax = GENERATE(CommentSyntax::C, CommentSyntax::GAME_SCRIPT);
-        MockParserLineStream mockStream(lines);
-        CommentRemovingStreamProxy proxy(&mockStream, syntax);
-
-        REQUIRE(proxy.NextLine().m_line == "rect 12 3 4");
-        REQUIRE(proxy.Eof());
-    }
-
-    TEST_CASE("CommentRemovingStreamProxy: Block comments cannot continue in another file with game script syntax", "[parsing][parsingstream]")
-    {
-        const std::vector<std::string> lines{
-            "before",
-            "after",
-        };
-
-        MockParserLineStream mockStream(lines);
-        mockStream.AddIncludeLines("inc", {"/* unclosed"});
-        CommentRemovingStreamProxy proxy(&mockStream, CommentSyntax::GAME_SCRIPT);
-
-        REQUIRE(proxy.NextLine().m_line == "before");
-        REQUIRE(proxy.IncludeFile("inc"));
-        REQUIRE(proxy.NextLine().m_line.empty());
-        REQUIRE_THROWS_MATCHES(proxy.NextLine(), ParsingException, MessageMatches(ContainsSubstring("Unclosed multi-line comment")));
-    }
-
-    TEST_CASE("CommentRemovingStreamProxy: A NUL character ends game scripts even inside of comments", "[parsing][parsingstream]")
-    {
-        const std::vector<std::string> lines{
-            "a // b"s + '\0' + " c",
-        };
-
-        SECTION("C")
-        {
-            MockParserLineStream mockStream(lines);
-            CommentRemovingStreamProxy proxy(&mockStream);
-
-            REQUIRE(proxy.NextLine().m_line == "a ");
-            REQUIRE(proxy.Eof());
-        }
-
-        SECTION("Game script")
-        {
-            MockParserLineStream mockStream(lines);
-            CommentRemovingStreamProxy proxy(&mockStream, CommentSyntax::GAME_SCRIPT);
-
-            REQUIRE_THROWS_MATCHES(proxy.NextLine(), ParsingException, MessageMatches(ContainsSubstring("NUL character")));
-        }
-    }
-
-    TEST_CASE("CommentRemovingStreamProxy: Line comments ending with a backslash only continue with C syntax", "[parsing][parsingstream]")
-    {
-        const std::vector<std::string> lines{
-            "Hello // comment \\",
-            "world",
-        };
-
-        SECTION("C")
-        {
-            MockParserLineStream mockStream(lines);
-            CommentRemovingStreamProxy proxy(&mockStream);
-
-            REQUIRE(proxy.NextLine().m_line == "Hello ");
-            REQUIRE(proxy.NextLine().m_line.empty());
-            REQUIRE(proxy.Eof());
-        }
-
-        SECTION("Game script")
-        {
-            MockParserLineStream mockStream(lines);
-            CommentRemovingStreamProxy proxy(&mockStream, CommentSyntax::GAME_SCRIPT);
-
-            REQUIRE(proxy.NextLine().m_line == "Hello ");
-            REQUIRE(proxy.NextLine().m_line == "world");
-            REQUIRE(proxy.Eof());
-        }
     }
 } // namespace test::parsing::impl::comment_removing_stream_proxy

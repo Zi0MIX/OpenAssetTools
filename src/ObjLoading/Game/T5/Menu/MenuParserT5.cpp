@@ -1,8 +1,7 @@
 #include "MenuParserT5.h"
 
 #include "MenuExpressionCompilerT5.h"
-#include "MenuTokenizerT5.h"
-#include "Parsing/ParsingException.h"
+#include "MenuPrecompilerT5.h"
 #include "Utils/Logging/Log.h"
 #include "Utils/StringUtils.h"
 
@@ -674,12 +673,11 @@ namespace
     class MenuFileParser
     {
     public:
-        MenuFileParser(MemoryManager& memory, AssetCreationContext& context, MenuLoadState& loadState, IParserLineStream& stream, std::string rootFileName)
+        MenuFileParser(MemoryManager& memory, AssetCreationContext& context, MenuLoadState& loadState, MenuPrecompiler& precompiler)
             : m_memory(memory),
               m_context(context),
               m_load_state(loadState),
-              m_root_file_name(std::move(rootFileName)),
-              m_tokenizer(stream),
+              m_precompiler(precompiler),
               m_expression_compiler(memory),
               m_condition_stack_size(0)
         {
@@ -712,9 +710,9 @@ namespace
             }
 
             if (unknownTokenCount > 1)
-                con::warn("{}: skipped {} unknown tokens outside of menu definitions", m_tokenizer.GetFileName(), unknownTokenCount);
+                con::warn("{}: skipped {} unknown tokens outside of menu definitions", m_precompiler.GetFileName(), unknownTokenCount);
 
-            return !m_tokenizer.HasError();
+            return !m_precompiler.HasError();
         }
 
     private:
@@ -724,7 +722,7 @@ namespace
 
         void Error(const std::string& message) const
         {
-            ReportError(m_tokenizer.GetFileName(), m_tokenizer.GetLine(), message);
+            ReportError(m_precompiler.GetFileName(), m_precompiler.GetLine(), message);
         }
 
         void ReportError(const std::string& fileName, const int line, const std::string& message) const
@@ -746,7 +744,7 @@ namespace
 
         void Warn(const std::string& message) const
         {
-            con::warn("{}:{}: {}", m_tokenizer.GetFileName(), m_tokenizer.GetLine(), message);
+            con::warn("{}:{}: {}", m_precompiler.GetFileName(), m_precompiler.GetLine(), message);
         }
 
         // =========================================================
@@ -755,29 +753,13 @@ namespace
 
         bool ReadToken(MenuToken& token)
         {
-            return m_tokenizer.ReadToken(token);
+            return m_precompiler.ReadToken(token);
         }
 
-        // Reads a token on the current line. A backslash allows continuing on the next line.
+        // Reads a token on the current line like PC_ReadLineHandle. A backslash allows continuing on the next line.
         bool ReadTokenOnLine(MenuToken& token)
         {
-            auto allowedLinesCrossed = 0;
-            while (true)
-            {
-                if (!ReadToken(token))
-                    return false;
-
-                if (token.m_lines_crossed > allowedLinesCrossed)
-                {
-                    m_tokenizer.UnreadToken();
-                    return false;
-                }
-
-                if (token.m_string != "\\")
-                    return true;
-
-                allowedLinesCrossed = 1;
-            }
+            return m_precompiler.ReadLine(token);
         }
 
         const char* Dup(const std::string& str) const
@@ -954,7 +936,7 @@ namespace
 
             if (token.m_type != MenuTokenType::NUMBER)
             {
-                m_tokenizer.UnreadToken();
+                m_precompiler.UnreadLastToken();
                 return false;
             }
 
@@ -1120,8 +1102,8 @@ namespace
 
         bool ReadExpression(ExpressionStatement& statement)
         {
-            const auto fileName = m_tokenizer.GetFileName();
-            const auto line = m_tokenizer.GetLine();
+            const auto fileName = m_precompiler.GetFileName();
+            const auto line = m_precompiler.GetLine();
 
             std::string text;
             const auto append = [&text](const std::string& str)
@@ -1171,29 +1153,10 @@ namespace
         // The file name expressions keep for debugging, shared by all expressions of the file
         char* DebugFileName(const std::string& fileName)
         {
+            // The precompiler names included files like the game's PC_ConvertPath does
             const auto [entry, inserted] = m_debug_file_names.try_emplace(fileName, nullptr);
             if (inserted)
-            {
-                // Like the game's PC_ConvertPath, included files are named with single backslashes
-                auto name = fileName;
-                if (fileName != m_root_file_name)
-                {
-                    const auto isSeparator = [](const char c)
-                    {
-                        return c == '/' || c == '\\';
-                    };
-                    std::string converted;
-                    for (const auto c : name)
-                    {
-                        if (isSeparator(c) && !converted.empty() && converted.back() == '\\')
-                            continue;
-                        converted += isSeparator(c) ? '\\' : c;
-                    }
-                    name = std::move(converted);
-                }
-
-                entry->second = m_memory.Dup(name.c_str());
-            }
+                entry->second = m_memory.Dup(fileName.c_str());
 
             return entry->second;
         }
@@ -1460,7 +1423,7 @@ namespace
                     return false;
                 }
 
-                m_tokenizer.UnreadToken();
+                m_precompiler.UnreadLastToken();
                 bracketNestingLevel--;
             }
 
@@ -3743,9 +3706,8 @@ namespace
         MemoryManager& m_memory;
         AssetCreationContext& m_context;
         MenuLoadState& m_load_state;
-        std::string m_root_file_name;
         std::unordered_map<std::string, char*> m_debug_file_names;
-        MenuTokenizer m_tokenizer;
+        MenuPrecompiler& m_precompiler;
         MenuExpressionCompiler m_expression_compiler;
 
         size_t m_condition_stack_size;
@@ -3923,17 +3885,8 @@ MenuParser::MenuParser(MemoryManager& memory, AssetCreationContext& context, Men
 {
 }
 
-bool MenuParser::ParseMenuFile(IParserLineStream& stream, const std::string& fileName, std::vector<ParsedMenu>& menus)
+bool MenuParser::ParseMenuFile(MenuPrecompiler& precompiler, std::vector<ParsedMenu>& menus)
 {
-    try
-    {
-        MenuFileParser parser(m_memory, m_context, m_load_state, stream, fileName);
-        return parser.Parse(menus);
-    }
-    catch (const ParsingException& e)
-    {
-        // The preprocessor reports errors like unbalanced macro parameters with exceptions
-        con::error("{}", e.FullMessage());
-        return false;
-    }
+    MenuFileParser parser(m_memory, m_context, m_load_state, precompiler);
+    return parser.Parse(menus);
 }
