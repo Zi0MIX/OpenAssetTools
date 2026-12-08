@@ -416,6 +416,24 @@ namespace
 #endif
     }
 
+#ifdef FEATURE_T6
+    nlohmann::json Vec3ToJson(const vec3_t& v)
+    {
+        return nlohmann::json{
+            {"x", v.x},
+            {"y", v.y},
+            {"z", v.z},
+        };
+    }
+
+    void AddModelRuntimeData(const AssetDumpingContext& context, nlohmann::json& jRoot, const XModel& model)
+    {
+        jRoot["radius"] = model.radius;
+        jRoot["mins"] = Vec3ToJson(model.mins);
+        jRoot["maxs"] = Vec3ToJson(model.maxs);
+    }
+#endif
+
     void DumpXModelJson(AssetDumpingContext& context, const XAssetInfo<XModel>& asset)
     {
         const auto assetFile = context.OpenAssetFile(xmodel::GetJsonFileNameForAssetName(asset.m_name));
@@ -427,6 +445,12 @@ namespace
         JsonXModel jsonXModel;
         CreateJsonXModel(context, jsonXModel, model);
         nlohmann::json jRoot = jsonXModel;
+
+#ifdef FEATURE_T6
+        // Values the game computed when the model was linked.
+        // The loader recomputes them from the model's geometry, so they are only informative and not read back.
+        AddModelRuntimeData(context, jRoot, model);
+#endif
 
         jRoot["$schema"] = "http://openassettools.dev/schema/xmodel.v1.json";
         jRoot["_type"] = "xmodel";
