@@ -679,6 +679,24 @@ namespace
         CHECK(item->typeData.textDef->text == expected);
     }
 
+    TEST_CASE("LoaderMenuListT5: textfile opens files with the names the game's file system opens", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/text.txt", "text");
+        const auto* item = test.LoadSingleItem("type 1\ntextfile \"/ui/text.txt\"");
+        REQUIRE(item);
+        REQUIRE(item->typeData.textDef);
+        REQUIRE(item->typeData.textDef->text);
+        CHECK(item->typeData.textDef->text == "text"s);
+
+        // The game never opens names with ".." or a drive
+        const std::string path = GENERATE("ui/sub/../text.txt", "C:/ui/text.txt");
+        MenuTestContext failing;
+        failing.m_search_path.AddFileData("ui/text.txt", "text");
+        failing.m_search_path.AddFileData(path, "text");
+        CHECK_FALSE(failing.LoadSingleItem("type 1\ntextfile \"" + path + "\""));
+    }
+
     TEST_CASE("LoaderMenuListT5: Fails on text files the game cannot read", "[t5][menu][assetloader]")
     {
         // The game leaves the text empty for files that do not exist and for files of 4096 bytes or more
@@ -1402,6 +1420,24 @@ namespace
         test.m_search_path.AddFileData("ui/f.inc", includeText);
         test.m_search_path.AddFileData("ui/cut.menu", "{\n" + menuText);
         CHECK_FALSE(test.Load("ui/cut.menu"));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Menu lists open menu files with the names the game's file system opens", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/list.txt", "{ loadMenu { \"/ui/a.menu\" } }");
+        test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+
+        const auto* menuList = test.Load("ui/list.txt");
+        REQUIRE(menuList);
+        REQUIRE(menuList->Asset()->menuCount == 1);
+        CHECK(menuList->Asset()->menus[0]->window.name == "a"s);
+
+        MenuTestContext failing;
+        failing.m_search_path.AddFileData("ui/list.txt", "{ loadMenu { \"ui/../ui/a.menu\" } }");
+        failing.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+        failing.m_search_path.AddFileData("ui/../ui/a.menu", "{ menuDef { name \"a\" } }");
+        CHECK_FALSE(failing.Load("ui/list.txt"));
     }
 
     TEST_CASE("LoaderMenuListT5: Menu lists read tokens like Com_Parse", "[t5][menu][assetloader]")

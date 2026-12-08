@@ -2,6 +2,7 @@
 
 #include "Parsing/Simple/Matcher/SimpleMatcherFactory.h"
 #include "Utils/Logging/Log.h"
+#include "Utils/StringUtils.h"
 
 #include <sstream>
 
@@ -21,8 +22,14 @@ void SequenceLocalizeFileLanguageValue::ProcessMatch(LocalizeFileParserState* st
     const auto& langToken = result.NextCapture(CAPTURE_LANGUAGE_NAME);
     const auto& valueToken = result.NextCapture(CAPTURE_ENTRY_VALUE);
 
-    const auto langName = langToken.IdentifierValue().substr(std::char_traits<char>::length("LANG_"));
+    // StringEd compares language names without case
+    auto langName = langToken.IdentifierValue().substr(std::char_traits<char>::length("LANG_"));
+    utils::MakeStringUpperCase(langName);
+
     const auto& currentReference = state->m_current_reference;
+    if (currentReference.empty())
+        throw ParsingException(langToken.GetPos(), std::format("Unexpected \"{}\" before the first REFERENCE", langToken.IdentifierValue()));
+
     const auto useLastValue = state->m_options.m_use_last_value;
     if (!state->IsKnownLanguageName(langName))
     {

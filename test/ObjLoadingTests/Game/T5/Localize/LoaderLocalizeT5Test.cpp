@@ -113,6 +113,63 @@ namespace
         CHECK(GetLocalizedValue(zone, "DISABLED_CAPS") == "DISABLED"s);
     }
 
+    TEST_CASE("LoaderLocalizeT5: Reads localize files like StringEd", "[t5][localize][assetloader]")
+    {
+        const ConfigurationGuard configuration(false);
+
+        // NOTES and FLAGS lines are ignored and language names have no case
+        MockSearchPath searchPath;
+        searchPath.AddFileData("localizedstrings/mod.str",
+                               "VERSION \"1\"\n"
+                               "FILENOTES \"\"\n"
+                               "\n"
+                               "REFERENCE YES\n"
+                               "NOTES \"a note\"\n"
+                               "FLAGS LEGACY\n"
+                               "LANG_english \"Yes\"\n"
+                               "\n"
+                               "ENDMARKER\n");
+
+        Zone zone("MockZone", 0, GameId::T5, GamePlatform::PC);
+        zone.m_language = GameLanguage::LANGUAGE_ENGLISH;
+
+        MemoryManager memory;
+        AssetCreatorCollection creatorCollection(zone);
+        IgnoredAssetLookup ignoredAssetLookup;
+        AssetCreationContext context(zone, &creatorCollection, &ignoredAssetLookup);
+
+        const auto loader = localize::CreateLoaderT5(memory, searchPath, zone);
+        REQUIRE(loader->CreateAsset("mod", context).HasBeenSuccessful());
+
+        CHECK(GetLocalizedValue(zone, "YES") == "Yes"s);
+    }
+
+    TEST_CASE("LoaderLocalizeT5: Fails on values before the first reference", "[t5][localize][assetloader]")
+    {
+        const ConfigurationGuard configuration(false);
+
+        // StringEd reports "Unexpected LANG_"
+        MockSearchPath searchPath;
+        searchPath.AddFileData("localizedstrings/mod.str",
+                               "LANG_ENGLISH \"Orphan\"\n"
+                               "\n"
+                               "REFERENCE YES\n"
+                               "LANG_ENGLISH \"Yes\"\n"
+                               "\n"
+                               "ENDMARKER\n");
+
+        Zone zone("MockZone", 0, GameId::T5, GamePlatform::PC);
+        zone.m_language = GameLanguage::LANGUAGE_ENGLISH;
+
+        MemoryManager memory;
+        AssetCreatorCollection creatorCollection(zone);
+        IgnoredAssetLookup ignoredAssetLookup;
+        AssetCreationContext context(zone, &creatorCollection, &ignoredAssetLookup);
+
+        const auto loader = localize::CreateLoaderT5(memory, searchPath, zone);
+        CHECK_FALSE(loader->CreateAsset("mod", context).HasBeenSuccessful());
+    }
+
     TEST_CASE("LoaderLocalizeT5: Can load localize file outside of language folder", "[t5][localize][assetloader]")
     {
         const ConfigurationGuard configuration(false);

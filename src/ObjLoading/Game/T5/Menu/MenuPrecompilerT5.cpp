@@ -210,11 +210,65 @@ void MenuPrecompiler::AddDefine(const std::string& name)
     m_defines[name] = Define();
 }
 
+std::optional<std::string> menu::t5::SanitizeFileName(const std::string& fileName)
+{
+    // The game's buffer for the name
+    constexpr auto MAX_SANITIZED_NAME_SIZE = 256uz;
+
+    const auto isSeparator = [](const char c)
+    {
+        return c == '/' || c == '\\';
+    };
+
+    auto i = 0uz;
+    while (i < fileName.size() && isSeparator(fileName[i]))
+        i++;
+
+    std::string result;
+    for (; i < fileName.size(); i++)
+    {
+        const auto c = fileName[i];
+        const auto hasNext = i + 1 < fileName.size();
+
+        // FS_IsBackupSubStr
+        if ((c == '.' || c == ':') && hasNext && fileName[i + 1] == c)
+            return std::nullopt;
+
+        if (c == '.' && (!hasNext || isSeparator(fileName[i + 1])))
+            continue;
+
+        if (result.size() + 1 >= MAX_SANITIZED_NAME_SIZE)
+            return std::nullopt;
+
+        if (isSeparator(c))
+        {
+            // A dropped dot can leave two separators next to each other ("ui/./a")
+            if (result.empty() || result.back() != '/')
+                result += '/';
+            while (i + 1 < fileName.size() && isSeparator(fileName[i + 1]))
+                i++;
+        }
+        else
+            result += c;
+    }
+
+    // A dropped dot can leave a separator at the start ("./ui"), which the game's path appends to its folder
+    if (!result.empty() && result.front() == '/')
+        result.erase(0, 1);
+
+    if (result.empty() || result.find(':') != std::string::npos)
+        return std::nullopt;
+
+    return result;
+}
+
 std::optional<std::string> MenuPrecompiler::ReadFile(const std::string& path) const
 {
-    std::string openPath(path);
-    std::ranges::replace(openPath, '\\', '/');
-    return m_include_opener(openPath);
+    const auto sanitizedPath = SanitizeFileName(path);
+    if (!sanitizedPath)
+        return std::nullopt;
+
+    return m_include_opener(*sanitizedPath);
 }
 
 const std::string& MenuPrecompiler::GetFileName() const
@@ -469,7 +523,7 @@ namespace
         result.m_type = token.m_type;
         result.m_subtype = token.m_subtype;
         result.m_int_value = static_cast<int>(token.m_int_value);
-        result.m_float_value = static_cast<float>(token.m_float_value);
+        result.m_float_value = NarrowToFloat(token.m_float_value);
         result.m_string = token.m_type == MenuTokenType::STRING ? StripDoubleQuotes(token.m_string) : token.m_string;
         return result;
     }
@@ -1287,7 +1341,7 @@ bool MenuPrecompiler::DollarDirectiveEval(const bool integer)
 
     // The game would write the C runtime's text for infinity or NaN into the menu. Values up to half a step above the largest
     // float still round down to it.
-    if (!integer && !(std::abs(floatValue) < static_cast<double>(std::numeric_limits<float>::max()) + std::ldexp(1.0, 103)))
+    if (!integer && !std::isfinite(NarrowToFloat(floatValue)))
     {
         Error("$evalfloat result is out of the range of a float");
         return false;
@@ -1313,7 +1367,7 @@ void MenuPrecompiler::PushNumberToken(const std::int32_t intValue, const double 
     }
     else
     {
-        token.m_string = FormatTwoDecimalsLikeGame(static_cast<float>(floatValue));
+        token.m_string = FormatTwoDecimalsLikeGame(NarrowToFloat(floatValue));
         token.m_subtype = number::DECIMAL | number::FLOAT | number::LONG;
         token.m_int_value =
             floatValue > -9223372036854775808.0 && floatValue < 9223372036854775808.0 ? static_cast<std::uint32_t>(static_cast<long long>(floatValue)) : 0u;

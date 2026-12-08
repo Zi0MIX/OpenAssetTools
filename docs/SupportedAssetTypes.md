@@ -276,7 +276,8 @@ T5 menus and localized strings:
     joined to it is lost, and joining a following string removes the last character before the NUL instead of the
     closing quote. A string that starts with an escaped NUL character (`"\0"`) is an error: only its opening quote would
     be left, and the game reads the character before the string when it removes the quotes or joins it to another
-    string. Unknown escape characters are errors.
+    string. It is an error wherever it appears, also in an unused macro or a skipped block. Unknown escape characters
+    are errors.
   - Control characters and bytes outside of ASCII are whitespace. Characters that start no token, such as `` ` `` and
     `@`, are errors.
   - Strings longer than 1020 characters (including strings concatenated with them), names of 1024 characters or more
@@ -333,13 +334,19 @@ T5 menus and localized strings:
   `defined NAME` with or without parentheses. A name that is not a macro, strings, literals, division by zero and
   dividing the smallest integer by -1 (which crashes the game) are errors.
 - Expressions in parentheses for menu and item values are evaluated like the game evaluates them. Numbers are floats in
-  float values, and only comparisons and logical operators give integers. An integer result for a float value is an
+  float values, and only comparisons, logical and bitwise operators give integers. An integer result for a float value is an
   error, because the game reads the memory of the integer as a float: `fadeClamp (2 < 3)` fails and
   `fadeClamp ((2 < 3) + 0.5)` is 1.5.
 - Include paths are either quoted or between `<` and `>`, may use either slash, and repeated separators count as one.
   Expressions from included files keep the path with single backslashes for debugging, like the game's. Paths longer
   than the 63 characters the game supports, files that cannot be found and a file that includes itself are errors.
   The same length limit applies to the paths of menu files.
+- Included files, menu files of menu lists and `textfile` files are opened with the name the game's file system opens
+  (`FS_SanitizeFilename`): leading separators are skipped (`/ui/a.menu` is `ui/a.menu`), repeated separators count as
+  one and a dot before a separator or at the end is dropped. A name with `..` or `::` is never found, like in the game,
+  and neither is a name with a drive (`C:/...`), because the game only opens files below its own folder.
+- Items of type `ITEM_TYPE_DECIMALFIELD` (30) lose their type data with a warning, because the game cannot load that
+  type data from fastfiles (`Load_itemDefData_t` has no case for it).
 - Unlike the game, which skips what it cannot load, the compiler reports an error for problems the game would hide at
   runtime: a menu file of a menu list that cannot be found, a material that cannot be found, a parse error inside of a
   `menuDef`, visibility bits outside of 0 to 63,
@@ -352,6 +359,8 @@ T5 menus and localized strings:
 - Localized strings can also be loaded from `localizedstrings/<name>.str` without a language folder. The Linker option
   `--localize-prefix-keys` prefixes the keys of a localize file with its upper case name (`MOD` for `mod.str`) like the Mod
   Tools do, for `.str` files that contain the keys without their prefix.
+- Like StringEd, `NOTES` and `FLAGS` lines of a reference are ignored, language names have no case (`LANG_english`) and a
+  value before the first `REFERENCE` is an error.
 - By default a reference takes its value for the language of the zone, and values for other languages are ignored. The
   Linker option `--localize-mod-tools` reads localize files like the Mod Tools linker instead: it implies
   `--localize-prefix-keys`, and every reference takes its last value whatever language it is given for, so a misspelled

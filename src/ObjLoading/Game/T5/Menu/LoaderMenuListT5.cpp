@@ -328,10 +328,11 @@ namespace
             SearchPathOpenFile file;
             if (!openStream)
             {
-                // The game's file system accepts either slash
-                std::string openPath(menuFilePath);
-                std::ranges::replace(openPath, '\\', '/');
-                file = m_search_path.Open(openPath);
+                // The name goes through the game's file system like every file the game opens
+                const auto openPath = menu::t5::SanitizeFileName(menuFilePath);
+                if (openPath)
+                    file = m_search_path.Open(*openPath);
+
                 if (!file.IsOpen())
                 {
                     con::error("Could not open menu file \"{}\"", menuFilePath);

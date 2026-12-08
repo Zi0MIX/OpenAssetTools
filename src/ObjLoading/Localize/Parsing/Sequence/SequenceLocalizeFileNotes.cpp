@@ -6,9 +6,19 @@ SequenceLocalizeFileNotes::SequenceLocalizeFileNotes()
 {
     const SimpleMatcherFactory create(this);
 
+    // Like StringEd, which ignores these lines with whatever follows the keyword
     AddMatchers({
-        create.Keyword("FILENOTES"),
-        create.String(),
+        create.Or({
+            create.Keyword("FILENOTES"),
+            create.Keyword("NOTES"),
+            create.Keyword("FLAGS"),
+        }),
+        create.OptionalLoop(create.Or({
+            create.String(),
+            create.Identifier(),
+            create.Integer(),
+            create.FloatingPoint(),
+        })),
         create.Type(SimpleParserValueType::NEW_LINE),
     });
 }
