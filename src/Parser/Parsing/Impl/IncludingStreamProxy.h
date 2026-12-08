@@ -30,7 +30,8 @@ public:
      * \brief Makes directives only apply in active conditional blocks, like an include inside of a false #ifdef.
      * Conditional blocks are evaluated by a later proxy (usually \c DefinesStreamProxy) that asks this proxy for lines one by one,
      * so its state always matches the line that is read next.
-     * \param isInActiveBlock Returns whether the next line is in an active conditional block
+     * The same callback can also suppress directives of lines that continue a macro definition.
+     * \param isInActiveBlock Returns whether the directives of the next line apply, for example because it is in an active conditional block
      */
     void SetConditionalBlockState(std::function<bool()> isInActiveBlock);
 

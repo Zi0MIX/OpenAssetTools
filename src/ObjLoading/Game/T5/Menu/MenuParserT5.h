@@ -89,10 +89,11 @@ namespace menu::t5
         /**
          * \brief Parses all menus of a preprocessed menu file.
          * \param stream The preprocessed menu file.
+         * \param fileName The name of the menu file. Expressions of included files are told apart by it.
          * \param menus Receives the parsed menus.
          * \return \c true when the whole file was parsed without errors.
          */
-        bool ParseMenuFile(IParserLineStream& stream, std::vector<ParsedMenu>& menus);
+        bool ParseMenuFile(IParserLineStream& stream, const std::string& fileName, std::vector<ParsedMenu>& menus);
 
     private:
         MemoryManager& m_memory;

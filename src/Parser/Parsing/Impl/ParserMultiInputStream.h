@@ -2,10 +2,10 @@
 
 #include "Parsing/IParserLineStream.h"
 
+#include <deque>
 #include <functional>
 #include <istream>
 #include <memory>
-#include <stack>
 
 class IInclusionCallback
 {
@@ -35,11 +35,12 @@ private:
         std::istream& m_stream;
         std::shared_ptr<std::string> m_file_path;
         int m_line_number;
+        int m_last_line_number;
 
         FileInfo(std::unique_ptr<std::istream> stream, std::string filePath);
         FileInfo(std::istream& stream, std::string filePath);
     };
 
     IInclusionCallback& m_include_callback;
-    std::stack<FileInfo> m_files;
+    std::deque<FileInfo> m_files;
 };

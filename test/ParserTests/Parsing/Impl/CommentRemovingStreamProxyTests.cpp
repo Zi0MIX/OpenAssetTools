@@ -235,14 +235,14 @@ namespace test::parsing::impl::comment_removing_stream_proxy
         REQUIRE(proxy.Eof());
     }
 
-    TEST_CASE("CommentRemovingStreamProxy: Single quotes only protect comments when enabled", "[parsing][parsingstream]")
+    TEST_CASE("CommentRemovingStreamProxy: Single quotes only protect comments with game script syntax", "[parsing][parsingstream]")
     {
         const std::vector<std::string> lines{
             "Hello 'world // and' universe // comment",
             "Hello \"world's\" 'it\\'s /* not */' /* comment */ end",
         };
 
-        SECTION("Disabled")
+        SECTION("C")
         {
             MockParserLineStream mockStream(lines);
             CommentRemovingStreamProxy proxy(&mockStream);
@@ -252,13 +252,41 @@ namespace test::parsing::impl::comment_removing_stream_proxy
             REQUIRE(proxy.Eof());
         }
 
-        SECTION("Enabled")
+        SECTION("Game script")
         {
             MockParserLineStream mockStream(lines);
-            CommentRemovingStreamProxy proxy(&mockStream, true);
+            CommentRemovingStreamProxy proxy(&mockStream, CommentSyntax::GAME_SCRIPT);
 
             REQUIRE(proxy.NextLine().m_line == "Hello 'world // and' universe ");
             REQUIRE(proxy.NextLine().m_line == "Hello \"world's\" 'it\\'s /* not */'  end");
+            REQUIRE(proxy.Eof());
+        }
+    }
+
+    TEST_CASE("CommentRemovingStreamProxy: Line comments ending with a backslash only continue with C syntax", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "Hello // comment \\",
+            "world",
+        };
+
+        SECTION("C")
+        {
+            MockParserLineStream mockStream(lines);
+            CommentRemovingStreamProxy proxy(&mockStream);
+
+            REQUIRE(proxy.NextLine().m_line == "Hello ");
+            REQUIRE(proxy.NextLine().m_line.empty());
+            REQUIRE(proxy.Eof());
+        }
+
+        SECTION("Game script")
+        {
+            MockParserLineStream mockStream(lines);
+            CommentRemovingStreamProxy proxy(&mockStream, CommentSyntax::GAME_SCRIPT);
+
+            REQUIRE(proxy.NextLine().m_line == "Hello ");
+            REQUIRE(proxy.NextLine().m_line == "world");
             REQUIRE(proxy.Eof());
         }
     }

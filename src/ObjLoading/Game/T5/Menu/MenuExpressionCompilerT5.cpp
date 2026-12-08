@@ -25,7 +25,10 @@ namespace
     constexpr int OPERATOR_RIGHT_PAREN = 1;
     constexpr int OPERATOR_MINUS = 6;
     constexpr int OPERATOR_UNARY_MINUS = 7;
+    constexpr int OPERATOR_NOT = 8;
     constexpr int OPERATOR_LEFT_PAREN = 17;
+    constexpr int OPERATOR_COMMA = 18;
+    constexpr int OPERATOR_BIT_NOT = 21;
     constexpr int OPERATOR_COUNT = static_cast<int>(std::extent_v<decltype(g_expOperatorNames)>);
 
     enum class ExpressionTokenType : std::uint8_t
@@ -436,10 +439,25 @@ int MenuExpressionCompiler::GetFunctionOperatorCode(const std::string& name)
     return existing != LOOKUP.end() ? existing->second : 0;
 }
 
-bool MenuExpressionCompiler::Compile(const std::string& text, ExpressionStatement& statement, std::string& errorMessage) const
+bool MenuExpressionCompiler::Compile(const std::string& text, ExpressionStatement& statement, std::string& errorMessage, std::string& warningMessage) const
 {
     statement.numRpn = 0;
     statement.rpn = nullptr;
+
+    // The game compiles malformed expressions without complaint and evaluates them with missing or superfluous operands.
+    // Report the first problem as a warning. Function calls are not checked since their parameter counts vary.
+    auto expectingOperand = true;
+    auto afterFunctionStart = false;
+    const auto warnMalformed = [&warningMessage, &text](const std::string& problem)
+    {
+        if (warningMessage.empty())
+            warningMessage = std::format("{} in expression: {}", problem, text);
+    };
+    const auto checkEnd = [&]
+    {
+        if (expectingOperand && !afterFunctionStart)
+            warnMalformed("Missing operand at the end");
+    };
 
     std::vector<ExpressionEntry> entries;
     ExpressionLexer lexer(text);
@@ -454,7 +472,10 @@ bool MenuExpressionCompiler::Compile(const std::string& text, ExpressionStatemen
     {
         const auto token = lexer.Next();
         if (token.m_value == ";")
+        {
+            checkEnd();
             break;
+        }
 
         auto op = token.m_type == ExpressionTokenType::STRING ? 0 : ParseOperatorToken(token.m_value);
         if (op == 0)
@@ -495,6 +516,11 @@ bool MenuExpressionCompiler::Compile(const std::string& text, ExpressionStatemen
                 return false;
             }
 
+            if (!expectingOperand)
+                warnMalformed(std::format("Missing operator before '{}'", token.m_value));
+            expectingOperand = false;
+            afterFunctionStart = false;
+
             entries.emplace_back(ExpressionEntry{.m_is_operand = true, .m_operator = OPERATOR_NOOP, .m_operand = operand});
             lastType = 1;
             lastOperand = operand;
@@ -505,6 +531,10 @@ bool MenuExpressionCompiler::Compile(const std::string& text, ExpressionStatemen
         {
             if ((lastType == 0 && lastOperator != OPERATOR_RIGHT_PAREN) || lastType == 2)
                 op = OPERATOR_UNARY_MINUS;
+
+            // A unary minus is only chosen where an operand is expected and comes before it, a binary minus follows an operand
+            expectingOperand = true;
+            afterFunctionStart = false;
         }
         else if (op == OPERATOR_LEFT_PAREN)
         {
@@ -519,8 +549,14 @@ bool MenuExpressionCompiler::Compile(const std::string& text, ExpressionStatemen
             if (lastType == 0 && lastOperator >= OPERATOR_COUNT)
             {
                 lastOperator = OPERATOR_LEFT_PAREN;
+                afterFunctionStart = true;
                 continue;
             }
+
+            if (!expectingOperand)
+                warnMalformed("Missing operator before '('");
+            expectingOperand = true;
+            afterFunctionStart = false;
         }
         else if (op == OPERATOR_RIGHT_PAREN)
         {
@@ -530,8 +566,29 @@ bool MenuExpressionCompiler::Compile(const std::string& text, ExpressionStatemen
                 return false;
             }
 
+            if (expectingOperand && !afterFunctionStart)
+                warnMalformed("Missing operand before ')'");
+            expectingOperand = false;
+            afterFunctionStart = false;
+
             if (numOpenLeftParens == 0)
                 break;
+        }
+        else if (op >= OPERATOR_COUNT || op == OPERATOR_NOT || op == OPERATOR_BIT_NOT || op == OPERATOR_UNARY_MINUS)
+        {
+            // Functions and unary operators come before their operand
+            if (!expectingOperand)
+                warnMalformed(std::format("Missing operator before '{}'", token.m_value));
+            expectingOperand = true;
+            afterFunctionStart = false;
+        }
+        else
+        {
+            // Binary operators and the parameter separator
+            if (expectingOperand)
+                warnMalformed(std::format("Missing operand before '{}'", token.m_value));
+            expectingOperand = true;
+            afterFunctionStart = false;
         }
 
         entries.emplace_back(ExpressionEntry{.m_is_operand = false, .m_operator = op, .m_operand = {}});

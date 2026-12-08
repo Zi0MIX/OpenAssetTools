@@ -228,9 +228,29 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | Glasses              | ❌              | ❌              |                                                                              |
 | EmblemSet            | ❌              | ❌              |                                                                              |
 
-Unlike the game, which skips what it cannot load, the T5 menu compiler reports an error for problems the game would hide at runtime:
-a menu file of a menu list that cannot be found, a material that cannot be found, a parse error inside of a `menuDef`
-and the precompiler directives `$evalint` and `$evalfloat`, which no menu uses.
+T5 menus and localized strings:
+
+- A zone definition entry `menulist,<name>` compiles a `.txt` menu list or a single `.menu` file into a `MenuList` and one
+  `menuDef_t` for each menu in it. Rows of the Mod Tools' `menufile` type become `menulist` rows.
+- Macros are expanded like the game's precompiler, not like a C preprocessor: macro arguments are substituted without
+  being expanded first, stringizing joins the tokens of an argument without whitespace, the result of an expansion is read
+  again together with the text that follows it, and names inside of single quotes are not expanded. Like in the game,
+  a `\` inside of a macro definition always continues it and is dropped, the line following an included file whose last
+  line ends with `\` continues that definition even when it is an `#include`, and a `//` comment ending with `\` does not
+  continue on the next line. Include paths may use either slash and repeated separators count as one; expressions from
+  included files keep the path with single backslashes for debugging, like the game's. A macro that keeps expanding into
+  itself and a file that includes itself are errors (the game hangs or refuses to load them).
+- Unlike the game, which skips what it cannot load, the compiler reports an error for problems the game would hide at
+  runtime: a menu file of a menu list that cannot be found, a material that cannot be found, a parse error inside of a
+  `menuDef`, the precompiler directives `$evalint` and `$evalfloat` (which no menu uses), visibility bits outside of 0 to 63,
+  list boxes that need more than 16 MiB of rows, a menu list file of 32 KiB or more and a menu list with more than 512 menus.
+- Problems the game deliberately tolerates are warnings: a `visible when` expression that cannot be compiled (the game uses
+  the number value of the keyword instead), numbers of `elementtype` and the optional alignment of list box columns that
+  cannot be parsed, malformed expressions such as a missing operand (the game compiles them as they are) and anything after
+  the closing `}` of a menu list.
+- Localized strings can also be loaded from `localizedstrings/<name>.str` without a language folder. The Linker option
+  `--localize-prefix-keys` prefixes the keys of a localize file with its upper case name (`MOD` for `mod.str`) like the Mod
+  Tools do, for `.str` files that contain the keys without their prefix.
 
 ## T6 (Call of Duty: Black Ops II)
 

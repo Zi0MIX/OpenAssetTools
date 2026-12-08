@@ -2,9 +2,9 @@
 
 #include "Parsing/ParsingException.h"
 
-CommentRemovingStreamProxy::CommentRemovingStreamProxy(IParserLineStream* stream, const bool singleQuoteLiterals)
+CommentRemovingStreamProxy::CommentRemovingStreamProxy(IParserLineStream* stream, const CommentSyntax syntax)
     : m_stream(stream),
-      m_single_quote_literals(singleQuoteLiterals),
+      m_syntax(syntax),
       m_inside_multi_line_comment(false),
       m_next_line_is_comment(false),
       m_multi_line_comment_pos_in_start_line(0u)
@@ -57,7 +57,7 @@ ParserLine CommentRemovingStreamProxy::NextLine()
         }
         else
         {
-            if (c == '"' || (c == '\'' && m_single_quote_literals))
+            if (c == '"' || (c == '\'' && m_syntax == CommentSyntax::GAME_SCRIPT))
             {
                 inString = true;
                 stringQuote = c;
@@ -75,7 +75,7 @@ ParserLine CommentRemovingStreamProxy::NextLine()
                 }
                 else if (c1 == '/')
                 {
-                    m_next_line_is_comment = line.m_line[line.m_line.size() - 1] == '\\';
+                    m_next_line_is_comment = m_syntax == CommentSyntax::C && line.m_line[line.m_line.size() - 1] == '\\';
                     line.m_line.erase(i);
                     return line;
                 }
