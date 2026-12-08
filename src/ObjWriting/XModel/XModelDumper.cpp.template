@@ -40,6 +40,9 @@
 #include JSON_HEADER
 #include CONVERTER_HEADER
 
+#ifdef FEATURE_T6
+#include "Game/T6/XModel/XModelConstantsT6.h"
+#endif
 #include "ObjWriting.h"
 #include "Utils/DistinctMapper.h"
 #include "Utils/QuatInt16.h"
@@ -426,11 +429,98 @@ namespace
         };
     }
 
+    nlohmann::json Vec4ToJson(const vec4_t& v)
+    {
+        return nlohmann::json{
+            {"x", v.x},
+            {"y", v.y},
+            {"z", v.z},
+            {"w", v.w},
+        };
+    }
+
+    nlohmann::json CollSurfsToJson(const XModel& model)
+    {
+        auto jCollSurfs = nlohmann::json::array();
+        if (!model.collSurfs)
+            return jCollSurfs;
+
+        for (auto i = 0; i < model.numCollSurfs; i++)
+        {
+            const auto& surf = model.collSurfs[i];
+
+            auto jTris = nlohmann::json::array();
+            if (surf.collTris)
+            {
+                for (auto j = 0; j < surf.numCollTris; j++)
+                {
+                    const auto& tri = surf.collTris[j];
+                    jTris.push_back({
+                        {"plane", Vec4ToJson(tri.plane)},
+                        {"svec",  Vec4ToJson(tri.svec) },
+                        {"tvec",  Vec4ToJson(tri.tvec) },
+                    });
+                }
+            }
+
+            jCollSurfs.push_back({
+                {"mins",      Vec3ToJson(surf.mins)},
+                {"maxs",      Vec3ToJson(surf.maxs)},
+                {"boneIdx",   surf.boneIdx         },
+                {"contents",  surf.contents        },
+                {"surfFlags", surf.surfFlags       },
+                {"tris",      std::move(jTris)     },
+            });
+        }
+
+        return jCollSurfs;
+    }
+
+    nlohmann::json BonesToJson(const AssetDumpingContext& context, const XModel& model)
+    {
+        auto jBones = nlohmann::json::array();
+
+        for (auto i = 0u; i < model.numBones; i++)
+        {
+            nlohmann::json jBone;
+
+            if (model.boneNames && model.boneNames[i] < context.m_zone.m_script_strings.Count())
+                jBone["name"] = context.m_zone.m_script_strings[model.boneNames[i]];
+
+            // The part classification of a bone is the hit location a hit on it reports
+            if (model.partClassification)
+            {
+                const auto hitLocation = model.partClassification[i];
+                if (hitLocation < HITLOC_COUNT)
+                    jBone["hitLocation"] = HITLOC_NAMES[hitLocation];
+                else
+                    jBone["hitLocation"] = hitLocation;
+            }
+
+            if (model.boneInfo)
+            {
+                const auto& boneInfo = model.boneInfo[i];
+                jBone["mins"] = Vec3ToJson(boneInfo.bounds[0]);
+                jBone["maxs"] = Vec3ToJson(boneInfo.bounds[1]);
+                jBone["offset"] = Vec3ToJson(boneInfo.offset);
+                jBone["radiusSquared"] = boneInfo.radiusSquared;
+                jBone["collmap"] = static_cast<int>(boneInfo.collmap);
+            }
+
+            jBones.emplace_back(std::move(jBone));
+        }
+
+        return jBones;
+    }
+
     void AddModelRuntimeData(const AssetDumpingContext& context, nlohmann::json& jRoot, const XModel& model)
     {
         jRoot["radius"] = model.radius;
         jRoot["mins"] = Vec3ToJson(model.mins);
         jRoot["maxs"] = Vec3ToJson(model.maxs);
+        jRoot["contents"] = model.contents;
+        jRoot["collSurfs"] = CollSurfsToJson(model);
+        jRoot["bones"] = BonesToJson(context, model);
     }
 #endif
 
