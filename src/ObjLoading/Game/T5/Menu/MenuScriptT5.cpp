@@ -3,8 +3,10 @@
 #include "Utils/Logging/Log.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <format>
+#include <limits>
 
 using namespace menu::t5;
 
@@ -172,6 +174,15 @@ namespace
 
 namespace menu::t5
 {
+    float NarrowToFloat(const double value)
+    {
+        // Values up to half a float step above the largest float still round down to it
+        if (std::abs(value) >= static_cast<double>(std::numeric_limits<float>::max()) + std::ldexp(1.0, 103))
+            return value > 0.0 ? std::numeric_limits<float>::infinity() : -std::numeric_limits<float>::infinity();
+
+        return static_cast<float>(value);
+    }
+
     std::string RemoveComments(const std::string& text, bool& unclosedBlockComment)
     {
         std::string result;

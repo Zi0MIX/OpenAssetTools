@@ -11,6 +11,14 @@
 
 namespace menu::t5
 {
+    /**
+     * \brief FS_SanitizeFilename, which the game's file system applies to every file it opens: leading separators are skipped,
+     * repeated separators count as one and a dot before a separator or at the end is dropped. Names with ".." or "::" are never
+     * found. Names with a drive are never found either, the game always opens files below its own folder.
+     * \return The name to open with forward slashes, nullopt when the game never finds the file.
+     */
+    [[nodiscard]] std::optional<std::string> SanitizeFileName(const std::string& fileName);
+
     // A token as the menu parser gets it from the precompiler (pc_token_s): strings without their double quotes
     struct MenuToken
     {

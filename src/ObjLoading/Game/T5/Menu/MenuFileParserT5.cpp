@@ -243,7 +243,7 @@ namespace menu::t5::parser
             if (!ParseConstantExpression(true, value))
                 return false;
 
-            // Numbers are floats here, only comparisons and logical operators give integers. The game asserts that the
+            // Numbers are floats here, only comparisons, logical and bitwise operators give integers. The game asserts that the
             // result is a float and reads the integer's memory as one.
             if (value.m_is_int)
             {
@@ -252,7 +252,7 @@ namespace menu::t5::parser
                 return false;
             }
 
-            out = static_cast<float>(value.m_double);
+            out = NarrowToFloat(value.m_double);
             return true;
         }
 

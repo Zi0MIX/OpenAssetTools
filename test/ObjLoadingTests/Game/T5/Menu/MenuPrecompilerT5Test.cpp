@@ -426,6 +426,33 @@ namespace test::game::t5::menu
         CHECK(test.m_opened == std::vector<std::string>{"ui/sub/b.inc"});
     }
 
+    TEST_CASE("MenuPrecompilerT5: Sanitizes file names like FS_SanitizeFilename", "[t5][menu][precompiler]")
+    {
+        const auto [fileName, expected] = GENERATE(std::pair<std::string, std::optional<std::string>>{"ui/a.menu", "ui/a.menu"},
+                                                   std::pair<std::string, std::optional<std::string>>{"/ui/a.menu", "ui/a.menu"},
+                                                   std::pair<std::string, std::optional<std::string>>{"\\\\ui\\a.menu", "ui/a.menu"},
+                                                   std::pair<std::string, std::optional<std::string>>{"ui//\\a.menu", "ui/a.menu"},
+                                                   std::pair<std::string, std::optional<std::string>>{"./ui/./a.menu.", "ui/a.menu"},
+                                                   std::pair<std::string, std::optional<std::string>>{"ui/../ui/a.menu", std::nullopt},
+                                                   std::pair<std::string, std::optional<std::string>>{"ui/a..menu", std::nullopt},
+                                                   std::pair<std::string, std::optional<std::string>>{"ui/a.menu::$DATA", std::nullopt},
+                                                   std::pair<std::string, std::optional<std::string>>{"C:/ui/a.menu", std::nullopt},
+                                                   std::pair<std::string, std::optional<std::string>>{"/", std::nullopt});
+
+        CHECK(SanitizeFileName(fileName) == expected);
+    }
+
+    TEST_CASE("MenuPrecompilerT5: Includes files with the names the game's file system opens", "[t5][menu][precompiler]")
+    {
+        const Files files{
+            {"ui/x.inc", "x"}
+        };
+        CHECK(Precompile("#include \"/ui/x.inc\"", files) == "x");
+        CHECK(Precompile("#include \"./ui/x.inc\"", files) == "x");
+        CHECK_FALSE(Precompile("#include \"ui/../ui/x.inc\"", files));
+        CHECK_FALSE(Precompile("#include \"C:/ui/x.inc\"", files));
+    }
+
     TEST_CASE("MenuPrecompilerT5: Fails on included files that do not exist or include themselves", "[t5][menu][precompiler]")
     {
         CHECK_FALSE(Precompile("#include \"ui/missing.inc\"\n"));

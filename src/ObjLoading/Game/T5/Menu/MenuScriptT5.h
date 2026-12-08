@@ -140,4 +140,7 @@ namespace menu::t5
         int m_nul_line;
         bool m_error;
     };
+
+    // Converts like the game's x86 code does: values beyond the range of a float become infinite
+    [[nodiscard]] float NarrowToFloat(double value);
 } // namespace menu::t5
