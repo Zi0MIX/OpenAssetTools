@@ -180,6 +180,22 @@ XAssetInfoGeneric* AssetCreationContext::LoadDependencyGeneric(const asset_type_
     return nullptr;
 }
 
+XAssetInfoGeneric* AssetCreationContext::LoadAssetReferenceGeneric(const asset_type_t assetType, const std::string& assetName)
+{
+    auto* alreadyLoadedAsset = m_zone.m_pools.GetAssetOrAssetReference(assetType, assetName);
+    if (alreadyLoadedAsset)
+        return alreadyLoadedAsset;
+
+    if (m_forced_load_depth > 0)
+    {
+        alreadyLoadedAsset = m_forced_asset_pools->GetAssetOrAssetReference(assetType, assetName);
+        if (alreadyLoadedAsset)
+            return alreadyLoadedAsset;
+    }
+
+    return LoadDefaultAssetDependency(assetType, std::format(",{}", assetName));
+}
+
 XAssetInfoGeneric* AssetCreationContext::LoadSubAssetGeneric(const asset_type_t subAssetType, const std::string& assetName)
 {
     assert(subAssetType < m_sub_asset_pools.size());
