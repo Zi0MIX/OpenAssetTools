@@ -3353,7 +3353,8 @@ namespace
                 }
             }
 
-            Error(std::format("dvarStrList can have at most {} pairs of text and value", MAX_MULTI_VALUES));
+            // Like ItemParse_dvarStrList, which fails when the list is full before it reads the closing "}"
+            Error(std::format("dvarStrList can have at most {} pairs of text and value", MAX_MULTI_VALUES - 1));
             return false;
         }
 
@@ -3392,7 +3393,8 @@ namespace
                 multi->count++;
             }
 
-            Error(std::format("dvarFloatList can have at most {} entries", MAX_MULTI_VALUES));
+            // Like ItemParse_dvarFloatList, which fails when the list is full before it reads the closing "}"
+            Error(std::format("dvarFloatList can have at most {} entries", MAX_MULTI_VALUES - 1));
             return false;
         }
 
