@@ -303,6 +303,11 @@ T5 menus and localized strings:
 - Localized strings can also be loaded from `localizedstrings/<name>.str` without a language folder. The Linker option
   `--localize-prefix-keys` prefixes the keys of a localize file with its upper case name (`MOD` for `mod.str`) like the Mod
   Tools do, for `.str` files that contain the keys without their prefix.
+- By default a reference takes its value for the language of the zone, and values for other languages are ignored. The
+  Linker option `--localize-mod-tools` reads localize files like the Mod Tools linker instead: it implies
+  `--localize-prefix-keys`, and every reference takes its last value whatever language it is given for, so a misspelled
+  `LANG_ENGLIHS` or a value given only as `LANG_FRENCH` still ends up in an English build. Values for unknown languages are
+  warnings in both cases, and so is a reference with more than one value with `--localize-mod-tools`.
 
 ## T6 (Call of Duty: Black Ops II)
 

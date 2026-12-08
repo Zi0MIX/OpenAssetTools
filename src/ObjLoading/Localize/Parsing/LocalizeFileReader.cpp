@@ -29,9 +29,9 @@ void LocalizeFileReader::SetupStreamProxies()
     m_stream = m_open_streams.back().get();
 }
 
-void LocalizeFileReader::SetKeyPrefix(std::string keyPrefix)
+void LocalizeFileReader::SetOptions(LocalizeFileOptions options)
 {
-    m_key_prefix = std::move(keyPrefix);
+    m_options = std::move(options);
 }
 
 bool LocalizeFileReader::ReadLocalizeFile(std::vector<CommonLocalizeEntry>& entries)
@@ -44,7 +44,7 @@ bool LocalizeFileReader::ReadLocalizeFile(std::vector<CommonLocalizeEntry>& entr
     lexerConfig.m_read_floating_point_numbers = false;
     const auto lexer = std::make_unique<SimpleLexer>(m_stream, std::move(lexerConfig));
 
-    const auto parser = std::make_unique<LocalizeFileParser>(lexer.get(), m_language, m_duplication_checker, m_key_prefix);
+    const auto parser = std::make_unique<LocalizeFileParser>(lexer.get(), m_language, m_duplication_checker, m_options);
 
     if (parser->Parse())
     {

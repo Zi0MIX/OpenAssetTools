@@ -40,8 +40,11 @@ AssetCreationResult CommonLocalizeLoader::CreateLocalizeAsset(const std::string&
         return AssetCreationResult::NoAction();
 
     LocalizeFileReader reader(*file.m_stream, assetName, m_zone.m_language, *this);
+    LocalizeFileOptions options;
     if (ObjLoading::Configuration.LocalizePrefixKeys)
-        reader.SetKeyPrefix(GetKeyPrefix(assetName));
+        options.m_key_prefix = GetKeyPrefix(assetName);
+    options.m_use_last_value = ObjLoading::Configuration.LocalizeUseLastValue;
+    reader.SetOptions(std::move(options));
 
     std::vector<CommonLocalizeEntry> localizeEntries;
     if (!reader.ReadLocalizeFile(localizeEntries))

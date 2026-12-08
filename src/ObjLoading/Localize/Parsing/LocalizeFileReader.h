@@ -3,6 +3,7 @@
 #include "Game/GameLanguage.h"
 #include "ILocalizeFileDuplicationChecker.h"
 #include "Localize/CommonLocalizeEntry.h"
+#include "LocalizeFileParserState.h"
 #include "Parsing/IParserLineStream.h"
 
 #include <map>
@@ -17,7 +18,7 @@ class LocalizeFileReader
     std::vector<std::unique_ptr<IParserLineStream>> m_open_streams;
     GameLanguage m_language;
     ILocalizeFileDuplicationChecker& m_duplication_checker;
-    std::string m_key_prefix;
+    LocalizeFileOptions m_options;
 
     bool OpenBaseStream(std::istream& stream);
     void SetupStreamProxies();
@@ -26,9 +27,9 @@ public:
     LocalizeFileReader(std::istream& stream, std::string fileName, GameLanguage language, ILocalizeFileDuplicationChecker& duplicationChecker);
 
     /**
-     * \brief Sets a prefix that is prepended to the key of every entry, like the original linkers prepend the name of the file.
+     * \brief Sets how the file is read, for example to read it like the Mod Tools linker.
      */
-    void SetKeyPrefix(std::string keyPrefix);
+    void SetOptions(LocalizeFileOptions options);
 
     bool ReadLocalizeFile(std::vector<CommonLocalizeEntry>& entries);
 };
