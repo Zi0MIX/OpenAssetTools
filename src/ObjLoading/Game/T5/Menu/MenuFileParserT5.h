@@ -37,6 +37,9 @@ namespace menu::t5::parser
         void Error(const std::string& message) const;
         void ReportError(const std::string& fileName, const int line, const std::string& message) const;
 
+        // An error after which the game continues reading (PC_SourceError without a failure). The file fails once it was read.
+        void ErrorAndContinue(const std::string& message);
+
         template<typename Func> bool WithFailuresTolerated(Func&& func)
         {
             m_tolerated_failure_depth++;
@@ -331,6 +334,7 @@ namespace menu::t5::parser
         std::vector<T5::animParamsDef_t*>* m_current_anim_states = nullptr;
         bool m_in_state = false;
         int m_tolerated_failure_depth = 0;
+        bool m_continued_after_error = false;
         std::vector<XAssetInfoGeneric*> m_current_dependencies;
         std::unordered_set<XAssetInfoGeneric*> m_current_dependency_set;
     };

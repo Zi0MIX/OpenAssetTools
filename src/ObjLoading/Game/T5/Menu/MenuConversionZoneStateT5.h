@@ -13,10 +13,8 @@ namespace T5
     // A menu file that was already loaded for the zone, which other menu lists reuse
     struct LoadedMenuFile
     {
+        // Every menu the file defines in order, a menu with the name of an earlier one is that earlier menu
         std::vector<XAssetInfo<menuDef_t>*> m_menus;
-
-        // The number of menus the game parses from the file, including menus with the names of earlier ones
-        size_t m_parsed_menu_count = 0u;
 
         // The global asset values the menus of the file started with
         menu::t5::MenuGlobalAssetValues m_global_values_before;

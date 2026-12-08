@@ -4,6 +4,8 @@
 #include "Utils/StringUtils.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <format>
 #include <limits>
@@ -23,8 +25,46 @@ namespace
     constexpr auto MAX_INCLUDE_PATH_LENGTH = 63uz;
 
     // The game expands macros without a limit, so a macro that keeps producing itself makes it read forever.
-    // No sensible menu nests macros this deep.
-    constexpr auto MAX_EXPANSION_DEPTH = 1024;
+    // Long chains of macros that end work in the game, only a chain this long is treated as one that never ends.
+    // Each expansion keeps its tokens until they are read, so this also limits the memory a macro like "#define A A A" takes.
+    constexpr auto MAX_EXPANSION_DEPTH = 1'000'000;
+
+    // sprintf("%1.2f") of the C runtime the game is linked with: halves round up and at most 17 significant digits are written,
+    // the digits after those are zeros
+    std::string FormatTwoDecimalsLikeGame(const float value)
+    {
+        const auto absValue = static_cast<double>(std::abs(value));
+
+        // Below 2^24 a float times 100 plus 0.5 is exact in a double, so this rounds the exact value
+        if (absValue < 16777216.0)
+        {
+            const auto hundredths = static_cast<std::uint64_t>(std::floor(absValue * 100.0 + 0.5));
+            return std::format("{}.{:02}", hundredths / 100u, hundredths % 100u);
+        }
+
+        // Larger floats are integers, which std::format writes with all of their digits
+        constexpr auto MAX_SIGNIFICANT_DIGITS = 17uz;
+        auto digits = std::format("{:.0f}", absValue);
+        if (digits.size() > MAX_SIGNIFICANT_DIGITS)
+        {
+            const auto roundUp = digits[MAX_SIGNIFICANT_DIGITS] >= '5';
+            std::fill(digits.begin() + MAX_SIGNIFICANT_DIGITS, digits.end(), '0');
+
+            auto i = MAX_SIGNIFICANT_DIGITS;
+            while (roundUp && i > 0 && digits[i - 1] == '9')
+                digits[--i] = '0';
+
+            if (roundUp)
+            {
+                if (i == 0)
+                    digits.insert(digits.begin(), '1');
+                else
+                    digits[i - 1]++;
+            }
+        }
+
+        return digits + ".00";
+    }
 
     // PC_OperatorPriority
     int OperatorPriority(const int op)
@@ -614,7 +654,8 @@ bool MenuPrecompiler::ExpandDefineIntoSource(const ScriptToken& defineToken, con
 {
     if (defineToken.m_expansion_depth >= MAX_EXPANSION_DEPTH)
     {
-        Error(std::format("expanding {} never ends, the game would never finish reading the file", defineToken.m_string));
+        Error(std::format(
+            "expanding {} did not end after {} expansions, the game would likely never finish reading the file", defineToken.m_string, MAX_EXPANSION_DEPTH));
         return false;
     }
 
@@ -1125,6 +1166,13 @@ bool MenuPrecompiler::DollarDirectiveEval(const bool integer)
     if (!DollarEvaluate(integer ? &intValue : nullptr, integer ? nullptr : &floatValue, integer))
         return false;
 
+    // The game would write the C runtime's text for infinity or NaN into the menu
+    if (!integer && !std::isfinite(static_cast<float>(floatValue)))
+    {
+        Error("$evalfloat result is out of the range of a float");
+        return false;
+    }
+
     PushNumberToken(intValue, floatValue, integer);
     return true;
 }
@@ -1145,8 +1193,7 @@ void MenuPrecompiler::PushNumberToken(const std::int32_t intValue, const double 
     }
     else
     {
-        const auto floatValueSingle = static_cast<float>(floatValue);
-        token.m_string = std::format("{:.2f}", std::abs(floatValueSingle));
+        token.m_string = FormatTwoDecimalsLikeGame(static_cast<float>(floatValue));
         token.m_subtype = number::DECIMAL | number::FLOAT | number::LONG;
         token.m_int_value =
             floatValue > -9223372036854775808.0 && floatValue < 9223372036854775808.0 ? static_cast<std::uint32_t>(static_cast<long long>(floatValue)) : 0u;

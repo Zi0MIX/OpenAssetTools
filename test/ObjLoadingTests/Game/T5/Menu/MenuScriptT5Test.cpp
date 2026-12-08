@@ -155,6 +155,27 @@ namespace test::game::t5::menu
         CHECK(tokens[0].m_float_value == Catch::Approx(floatValue));
     }
 
+    TEST_CASE("MenuScriptT5: Fails on numbers that end with a dot", "[t5][menu][script]")
+    {
+        // NumberValue reads the NUL character after the dot as a digit, so the game gets 1 - 4.8 for "1."
+        CHECK(Fails("1."));
+        CHECK(Fails("100. x"));
+        CHECK_FALSE(Fails("1.0"));
+
+        // With a second dot the game stops before the end of the number
+        CHECK_FALSE(Fails("1.2."));
+        CHECK_FALSE(Fails("1.."));
+    }
+
+    TEST_CASE("MenuScriptT5: An escaped NUL character ends a string like in the game's C strings", "[t5][menu][script]")
+    {
+        CHECK(ReadStrings("\"a\\0b\" c") == std::vector<std::string>{"\"a", "c"});
+        CHECK(ReadStrings("\"a\\x00\"") == std::vector<std::string>{"\"a"});
+
+        // Strings that follow each other are joined after the NUL, so the second one is lost
+        CHECK(ReadStrings("\"ab\\0c\" \"d\"") == std::vector<std::string>{"\"ab"});
+    }
+
     TEST_CASE("MenuScriptT5: Hex numbers only accept the digits the game accepts", "[t5][menu][script]")
     {
         // The game takes lower case letters and only "A" of the upper case ones

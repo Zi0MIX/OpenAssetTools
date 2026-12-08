@@ -165,6 +165,18 @@ namespace test::game::t5::menu
         CHECK_FALSE(Precompile("#define A B\n#define B A\nA"));
     }
 
+    TEST_CASE("MenuPrecompilerT5: Expands long chains of macros that end", "[t5][menu][precompiler]")
+    {
+        // The Mod Tools linker builds a chain of 1201 macros
+        constexpr auto CHAIN_LENGTH = 1201;
+        std::string text;
+        for (auto i = 0; i < CHAIN_LENGTH; i++)
+            text += std::format("#define M{} M{}\n", i, i + 1);
+        text += std::format("#define M{} done\nM0", CHAIN_LENGTH);
+
+        CHECK(Precompile(text) == "done");
+    }
+
     TEST_CASE("MenuPrecompilerT5: Macros can be defined again and undefined", "[t5][menu][precompiler]")
     {
         CHECK(Precompile("#define A 1\n#define A 2\nA") == "2");
@@ -275,6 +287,27 @@ namespace test::game::t5::menu
         CHECK(Precompile("$evalfloat(1 / 4.0)") == "0.25");
         CHECK(Precompile("$evalfloat(1)") == "1.00");
         CHECK(Precompile("#define W 10\n$evalint(W * 2)") == "20");
+    }
+
+    TEST_CASE("MenuPrecompilerT5: Writes $evalfloat numbers like the C runtime of the game", "[t5][menu][precompiler]")
+    {
+        // Values the Mod Tools linker wrote: halves round up, digits after the 17th significant one are zeros
+        const auto [expression, expected] =
+            GENERATE(std::pair<std::string, std::string>{"1 / 8.0", "0.13"},
+                     std::pair<std::string, std::string>{"5 / 8.0", "0.63"},
+                     std::pair<std::string, std::string>{"3 / 8.0", "0.38"},
+                     std::pair<std::string, std::string>{"1 / 16.0", "0.06"},
+                     std::pair<std::string, std::string>{"2.675", "2.67"},
+                     std::pair<std::string, std::string>{"0.0 - 0.125", "- 0.13"},
+                     std::pair<std::string, std::string>{"16777216.0 * 16777216.0 * 16777216.0", "4722366482869645200000.00"},
+                     std::pair<std::string, std::string>{"1000000.0 * 1000000.0 * 1000000.0 * 1000000.0 * 1000000.0", "1000000015047466200000000000000.00"});
+
+        CHECK(Precompile(std::format("$evalfloat({})", expression)) == expected);
+    }
+
+    TEST_CASE("MenuPrecompilerT5: Fails on $evalfloat results out of the range of a float", "[t5][menu][precompiler]")
+    {
+        CHECK_FALSE(Precompile("$evalfloat(1000000000000.0 * 1000000000000.0 * 1000000000000.0 * 1000000000000.0)"));
     }
 
     TEST_CASE("MenuPrecompilerT5: The numbers of dollar directives keep the sign of the value", "[t5][menu][precompiler]")
@@ -424,6 +457,18 @@ namespace test::game::t5::menu
         CHECK(Precompile("a #define B c\nB") == "a c");
     }
 
+    TEST_CASE("MenuPrecompilerT5: Directive names are tokens", "[t5][menu][precompiler]")
+    {
+        // White space may follow the # and a directive name ends where a name ends
+        CHECK(Precompile("# define A 1\nA") == "1");
+        CHECK(Precompile("#if(1)\na\n#endif") == "a");
+        CHECK(Precompile("#include\"ui/b.inc\"\nc",
+                         {
+                             {"ui/b.inc", "b"}
+        })
+              == "b c");
+    }
+
     // =========================================================
     // Tokens
     // =========================================================
@@ -432,6 +477,14 @@ namespace test::game::t5::menu
     {
         CHECK(Precompile("#define S \"b\"\nx \"a\" S x") == "x \"ab\" x");
         CHECK(Precompile("#define S(x) #x\n\"a\" S(b) \"c\"") == "\"abc\"");
+    }
+
+    TEST_CASE("MenuPrecompilerT5: Concatenates strings with an escaped NUL character like C strings", "[t5][menu][precompiler]")
+    {
+        // The string ends at the NUL without its closing quote, so concatenating removes its last character instead (PC_ReadToken)
+        CHECK(Precompile("#define S \"ab\\0c\"\nS \"d\"") == "\"ad\"");
+        CHECK(Precompile("#define S \"a\\0b\"\nS \"c\"") == "\"c\"");
+        CHECK(Precompile("#define S \"b\\0c\"\nx \"a\" S") == "x \"ab\"");
     }
 
     TEST_CASE("MenuPrecompilerT5: Fails on concatenated strings longer than MAX_TOKEN", "[t5][menu][precompiler]")

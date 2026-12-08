@@ -22,6 +22,9 @@ namespace
     constexpr auto MAX_MENU_LIST_FILE_SIZE = 0x8000uz;
     constexpr auto MAX_MENUS_PER_LIST = 512uz;
 
+    // The game copies the path of a menu file into a buffer of 64 characters before it opens it (LoadScriptFile)
+    constexpr auto MAX_MENU_FILE_PATH_LENGTH = 63uz;
+
     std::string NormalizeFileName(std::string fileName)
     {
         utils::MakeStringLowerCase(fileName);
@@ -29,9 +32,13 @@ namespace
         return fileName;
     }
 
+    // Like the Mod Tools linker: a menufile entry is a menu file when it ends with ".menu", anything else is a menu list.
+    // Mods list .inc files as menufile entries, which the linker reads as menu lists that load nothing.
     bool IsMenuListFile(const std::string& fileName)
     {
-        return fileName.size() >= 4 && utils::StringEqualsIgnoreCase(std::string_view(fileName).substr(fileName.size() - 4), ".txt");
+        constexpr std::string_view menuFileExtension = ".menu";
+        return fileName.size() < menuFileExtension.size()
+               || !utils::StringEqualsIgnoreCase(std::string_view(fileName).substr(fileName.size() - menuFileExtension.size()), menuFileExtension);
     }
 
     std::string ReadAll(std::istream& stream)
@@ -67,10 +74,10 @@ namespace
         auto unclosedBlockComment = false;
         const auto text = menu::t5::RemoveComments(rawText, unclosedBlockComment);
 
-        // Tokens are read one at a time like the game's Com_ParseExt in its default space delimited mode,
-        // which never reads past the end of the list
+        // Tokens are read one at a time like the game's Com_ParseExt in its default space delimited mode
         auto pos = 0uz;
         auto reachedEnd = false;
+        auto unterminatedString = false;
         const auto readToken = [&]
         {
             // The game keeps at most this many characters of a token and drops the rest
@@ -109,30 +116,31 @@ namespace
             if (reachedEnd)
                 return token;
 
+            // Bytes from 0x80 count as white space above, so the game's 0xFF hash strings never start here
             const auto c = text[pos++];
             if (c == '"')
             {
-                // A string ends at the closing quote or the end of the file. Only \" and \\ are escapes.
+                // Only \" and \\ are escapes. At the end of the file the game steps past the terminating NUL
+                // and continues with whatever its buffer holds from earlier files, so that is an error.
+                auto closed = false;
                 while (pos < text.size())
                 {
                     auto sc = text[pos++];
                     if (sc == '\\' && pos < text.size() && (text[pos] == '"' || text[pos] == '\\'))
                         sc = text[pos++];
                     else if (sc == '"')
+                    {
+                        closed = true;
                         break;
+                    }
 
                     append(sc);
                 }
-            }
-            else if (c == '\xFF')
-            {
-                while (pos < text.size())
-                {
-                    const auto hc = text[pos++];
-                    if (hc == '\xFF')
-                        break;
 
-                    append(hc);
+                if (!closed)
+                {
+                    con::error("{}: missing closing quote at the end of the file, the game continues reading past the end of the file there", fileName);
+                    unterminatedString = true;
                 }
             }
             else
@@ -168,6 +176,9 @@ namespace
         {
             // Like UI_LoadMenus_LoadObj: the list ends at the end of the file, at an empty string and at a token starting with "}"
             auto token = readToken();
+            if (unterminatedString)
+                return std::nullopt;
+
             if (token.empty())
             {
                 if (!reachedEnd && hasMoreText())
@@ -187,6 +198,9 @@ namespace
 
             // Like Load_Menu, which only checks the first character of the token after loadMenu
             token = readToken();
+            if (unterminatedString)
+                return std::nullopt;
+
             if (token.empty() || token[0] != '{')
             {
                 if (reachedEnd)
@@ -199,6 +213,9 @@ namespace
             while (true)
             {
                 token = readToken();
+                if (unterminatedString)
+                    return std::nullopt;
+
                 if (utils::StringEqualsIgnoreCase(token, "}"))
                     break;
 
@@ -240,7 +257,6 @@ namespace
 
             AssetRegistration<AssetMenuList> registration(assetName);
             std::vector<XAssetInfo<menuDef_t>*> menus;
-            auto parsedMenuCount = 0uz;
 
             if (IsMenuListFile(assetName))
             {
@@ -251,17 +267,17 @@ namespace
                 con::info("Successfully read menu file \"{}\" ({} loads, 0 menus, 0 items)", assetName, menuFiles->size());
                 for (const auto& menuFile : *menuFiles)
                 {
-                    if (!LoadMenuFile(menuFile, nullptr, context, conversionState, menus, parsedMenuCount))
+                    if (!LoadMenuFile(menuFile, nullptr, context, conversionState, menus))
                         return AssetCreationResult::Failure();
                 }
             }
-            else if (!LoadMenuFile(assetName, file.m_stream.get(), context, conversionState, menus, parsedMenuCount))
+            else if (!LoadMenuFile(assetName, file.m_stream.get(), context, conversionState, menus))
                 return AssetCreationResult::Failure();
 
             // The game adds every menu it parses to the list, even one with the name of an earlier menu (Menu_New)
-            if (parsedMenuCount > MAX_MENUS_PER_LIST)
+            if (menus.size() > MAX_MENUS_PER_LIST)
             {
-                con::error("Menu list \"{}\" has {} menus, the game supports at most {}", assetName, parsedMenuCount, MAX_MENUS_PER_LIST);
+                con::error("Menu list \"{}\" has {} menus, the game supports at most {}", assetName, menus.size(), MAX_MENUS_PER_LIST);
                 return AssetCreationResult::Failure();
             }
 
@@ -279,9 +295,14 @@ namespace
                           std::istream* openStream,
                           AssetCreationContext& context,
                           MenuConversionZoneState& conversionState,
-                          std::vector<XAssetInfo<menuDef_t>*>& menus,
-                          size_t& parsedMenuCount) const
+                          std::vector<XAssetInfo<menuDef_t>*>& menus) const
         {
+            if (menuFilePath.size() > MAX_MENU_FILE_PATH_LENGTH)
+            {
+                con::error("The path of menu file \"{}\" is longer than the {} characters the game supports", menuFilePath, MAX_MENU_FILE_PATH_LENGTH);
+                return false;
+            }
+
             auto& loadState = conversionState.m_load_state;
             const auto normalizedFileName = NormalizeFileName(menuFilePath);
             if (const auto alreadyLoadedMenuFile = conversionState.m_menus_by_filename.find(normalizedFileName);
@@ -290,8 +311,8 @@ namespace
                 const auto& loadedFile = alreadyLoadedMenuFile->second;
                 con::debug("Already loaded \"{}\", skipping", menuFilePath);
 
-                // The game would parse the file again, so its menus would start with the current global asset values.
-                // Menu names are unique, so the menus cannot be compiled again. Only fade values differ, which is common in mods.
+                // Like the Mod Tools linker, which reads each file once: the list references the menus of the first load again,
+                // also when the global asset values changed in between, which only affects fade values
                 if (!loadedFile.m_menus.empty() && loadedFile.m_global_values_before != loadState.m_global_values)
                 {
                     con::debug("Menu file \"{}\" is loaded again after different assetGlobalDef values, its menus keep the values of the first load",
@@ -299,8 +320,7 @@ namespace
                 }
 
                 loadedFile.m_global_overrides.ApplyTo(loadState.m_global_values);
-                parsedMenuCount += loadedFile.m_parsed_menu_count;
-                AddMenus(menus, loadedFile.m_menus);
+                menus.insert(menus.end(), loadedFile.m_menus.begin(), loadedFile.m_menus.end());
                 return true;
             }
 
@@ -334,28 +354,16 @@ namespace
             if (!ProcessParsedResults(menuFilePath, context, parsedMenus, conversionState, allMenusOfFile))
                 return false;
 
-            AddMenus(menus, allMenusOfFile);
-            parsedMenuCount += parsedMenus.size();
+            menus.insert(menus.end(), allMenusOfFile.begin(), allMenusOfFile.end());
 
             // Register this file with all of its menus, other lists that load it reuse them
             conversionState.AddLoadedFile(normalizedFileName,
                                           LoadedMenuFile{
                                               .m_menus = std::move(allMenusOfFile),
-                                              .m_parsed_menu_count = parsedMenus.size(),
                                               .m_global_values_before = globalValuesBefore,
                                               .m_global_overrides = loadState.m_file_overrides,
                                           });
             return true;
-        }
-
-        static void AddMenus(std::vector<XAssetInfo<menuDef_t>*>& menus, const std::vector<XAssetInfo<menuDef_t>*>& menusToAdd)
-        {
-            // A list references each menu only once
-            for (auto* menu : menusToAdd)
-            {
-                if (std::ranges::find(menus, menu) == menus.end())
-                    menus.emplace_back(menu);
-            }
         }
 
         static bool ProcessParsedResults(const std::string& fileName,
@@ -376,12 +384,13 @@ namespace
                 std::string menuName(menu->window.name);
                 utils::MakeStringLowerCase(menuName);
 
-                // The game keeps the first menu of a name. The file still references it.
+                // The game adds every menu it parses to the list (Menu_New) and finds menus by name, so the first one of a name is used.
+                // The list keeps an entry for each definition, like the game's own ui_mp has a menu_lb_filter for each leaderboard.
+                // The Mod Tools linker fails with "duplicate menu name" here unless the same file defines it again in the same way.
                 if (const auto existingMenu = conversionState.m_menus_by_name.find(menuName); existingMenu != conversionState.m_menus_by_name.end())
                 {
                     con::warn("Menu \"{}\" of \"{}\" was already defined, using the first definition", menuName, fileName);
-                    if (std::ranges::find(allMenusOfFile, existingMenu->second) == allMenusOfFile.end())
-                        allMenusOfFile.emplace_back(existingMenu->second);
+                    allMenusOfFile.emplace_back(existingMenu->second);
                     continue;
                 }
 

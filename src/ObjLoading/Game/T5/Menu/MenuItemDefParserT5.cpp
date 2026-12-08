@@ -238,7 +238,7 @@ namespace menu::t5::parser
             const auto foundKeyword = keywords.find(keyword);
             if (foundKeyword == keywords.end())
             {
-                Warn(std::format("unknown menu item keyword {}", token.m_string));
+                ErrorAndContinue(std::format("unknown menu item keyword {}", token.m_string));
                 continue;
             }
 
@@ -384,7 +384,7 @@ namespace menu::t5::parser
     bool MenuFileParser::ItemOwnerDraw(itemDef_s& item)
     {
         if (!IsOwnerDrawType(item.dataType))
-            Warn("ownerdraw does not have a type set");
+            ErrorAndContinue("ownerdraw does not have a type set");
 
         return ParseInt(item.window.ownerDraw);
     }
