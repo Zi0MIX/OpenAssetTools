@@ -47,10 +47,29 @@ namespace
             jRoot["partitions"] = DumpPartitions();
             jRoot["aabbTrees"] = DumpAabbTrees();
 
+            jRoot["nodes"] = DumpNodes();
+            jRoot["leafs"] = DumpLeafs();
+            jRoot["leafBrushes"] = DumpLeafBrushes();
+            jRoot["leafBrushNodes"] = DumpLeafBrushNodes();
+
             return jRoot;
         }
 
     private:
+        [[nodiscard]] static json DumpLeaf(const cLeaf_s& leaf)
+        {
+            return json{
+                {"firstCollAabbIndex", leaf.firstCollAabbIndex},
+                {"collAabbCount",      leaf.collAabbCount     },
+                {"brushContents",      leaf.brushContents     },
+                {"terrainContents",    leaf.terrainContents   },
+                {"mins",               Vec3ToJson(leaf.mins)  },
+                {"maxs",               Vec3ToJson(leaf.maxs)  },
+                {"leafBrushNode",      leaf.leafBrushNode     },
+                {"cluster",            leaf.cluster           },
+            };
+        }
+
         [[nodiscard]] json DumpSubModels() const
         {
             auto jSubModels = json::array();
@@ -66,6 +85,7 @@ namespace
                     {"mins",   Vec3ToJson(cmodel.mins)   },
                     {"maxs",   Vec3ToJson(cmodel.maxs)   },
                     {"radius", cmodel.radius             },
+                    {"leaf",   DumpLeaf(cmodel.leaf)     },
                 });
             }
 
@@ -332,6 +352,92 @@ namespace
             }
 
             return jAabbTrees;
+        }
+
+        [[nodiscard]] json DumpNodes() const
+        {
+            auto jNodes = json::array();
+            if (!m_clip_map.nodes)
+                return jNodes;
+
+            for (auto i = 0u; i < m_clip_map.numNodes; i++)
+            {
+                const auto& node = m_clip_map.nodes[i];
+                jNodes.push_back({
+                    {"plane",    PlaneIndex(node.plane)                          },
+                    // Negative children are leafs: -1 - leafIndex
+                    {"children", json::array({node.children[0], node.children[1]})},
+                });
+            }
+
+            return jNodes;
+        }
+
+        [[nodiscard]] json DumpLeafs() const
+        {
+            auto jLeafs = json::array();
+            if (!m_clip_map.leafs)
+                return jLeafs;
+
+            for (auto i = 0u; i < m_clip_map.numLeafs; i++)
+                jLeafs.emplace_back(DumpLeaf(m_clip_map.leafs[i]));
+
+            return jLeafs;
+        }
+
+        [[nodiscard]] json DumpLeafBrushes() const
+        {
+            auto jLeafBrushes = json::array();
+            if (!m_info.leafbrushes)
+                return jLeafBrushes;
+
+            for (auto i = 0u; i < m_info.numLeafBrushes; i++)
+                jLeafBrushes.push_back(m_info.leafbrushes[i]);
+
+            return jLeafBrushes;
+        }
+
+        [[nodiscard]] json DumpLeafBrushNodes() const
+        {
+            auto jNodes = json::array();
+            if (!m_info.leafbrushNodes)
+                return jNodes;
+
+            for (auto i = 0u; i < m_info.leafbrushNodesCount; i++)
+            {
+                const auto& node = m_info.leafbrushNodes[i];
+                json jNode{
+                    {"axis",           static_cast<int>(node.axis)},
+                    {"leafBrushCount", node.leafBrushCount        },
+                    {"contents",       node.contents              },
+                };
+
+                if (node.leafBrushCount > 0)
+                {
+                    // Leaf: lists brush indices, pointing into the leaf brush list
+                    const auto* brushes = node.data.leaf.brushes;
+                    if (brushes && m_info.leafbrushes && brushes >= m_info.leafbrushes && brushes < m_info.leafbrushes + m_info.numLeafBrushes)
+                        jNode["firstLeafBrush"] = brushes - m_info.leafbrushes;
+
+                    auto jBrushes = json::array();
+                    if (brushes)
+                    {
+                        for (auto j = 0; j < node.leafBrushCount; j++)
+                            jBrushes.push_back(brushes[j]);
+                    }
+                    jNode["brushes"] = std::move(jBrushes);
+                }
+                else
+                {
+                    jNode["dist"] = node.data.children.dist;
+                    jNode["range"] = node.data.children.range;
+                    jNode["childOffset"] = json::array({node.data.children.childOffset[0], node.data.children.childOffset[1]});
+                }
+
+                jNodes.emplace_back(std::move(jNode));
+            }
+
+            return jNodes;
         }
 
         const clipMap_t& m_clip_map;

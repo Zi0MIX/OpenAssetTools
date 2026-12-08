@@ -103,14 +103,34 @@ namespace
         "name": "*0",
         "mins": [-1024.0, -2048.0, -256.0],
         "maxs": [1024.0, 2048.0, 512.0],
-        "radius": 2304.5
+        "radius": 2304.5,
+        "leaf": {
+            "firstCollAabbIndex": 0,
+            "collAabbCount": 0,
+            "brushContents": 0,
+            "terrainContents": 0,
+            "mins": [0.0, 0.0, 0.0],
+            "maxs": [0.0, 0.0, 0.0],
+            "leafBrushNode": 0,
+            "cluster": 0
+        }
     },
     {
         "index": 1,
         "name": "*1",
         "mins": [-500.0, -250.0, 0.0],
         "maxs": [500.0, 250.0, 128.0],
-        "radius": 573.25
+        "radius": 573.25,
+        "leaf": {
+            "firstCollAabbIndex": 0,
+            "collAabbCount": 0,
+            "brushContents": 0,
+            "terrainContents": 0,
+            "mins": [0.0, 0.0, 0.0],
+            "maxs": [0.0, 0.0, 0.0],
+            "leafBrushNode": 0,
+            "cluster": 0
+        }
     }
 ]
 )JSON");
@@ -391,5 +411,108 @@ namespace
         REQUIRE(result.at("uinds").dump() == "[3,1,2]");
         REQUIRE(result.at("partitions").dump(4) == expectedPartitions.dump(4));
         REQUIRE(result.at("aabbTrees").dump(4) == expectedAabbTrees.dump(4));
+    }
+    void SetLeaf(cLeaf_s& leaf, const int leafBrushNode, const int brushContents)
+    {
+        leaf.firstCollAabbIndex = 3;
+        leaf.collAabbCount = 2;
+        leaf.brushContents = brushContents;
+        leaf.terrainContents = 0;
+        SetVec3(leaf.mins, -8.0f, -8.0f, 0.0f);
+        SetVec3(leaf.maxs, 8.0f, 8.0f, 16.0f);
+        leaf.leafBrushNode = leafBrushNode;
+        leaf.cluster = 7;
+    }
+
+    constexpr auto EXPECTED_LEAF = R"JSON(
+{
+    "firstCollAabbIndex": 3,
+    "collAabbCount": 2,
+    "brushContents": 1,
+    "terrainContents": 0,
+    "mins": [-8.0, -8.0, 0.0],
+    "maxs": [8.0, 8.0, 16.0],
+    "leafBrushNode": 1,
+    "cluster": 7
+}
+)JSON";
+
+    TEST_CASE("ClipMapJsonDumperT6: Dumps the leaf of each brush model", "[t6][clipmap][assetdumper]")
+    {
+        MemoryManager memory;
+        auto* clipMap = GivenEmptyClipMap("maps/mp/mp_test.d3dbsp", memory);
+        GivenSubModels(*clipMap, memory);
+        SetLeaf(clipMap->cmodels[1].leaf, 1, 1);
+
+        const auto result = DumpClipMapJson(clipMap);
+
+        REQUIRE(result.at("submodels").at(1).at("leaf").dump(4) == nlohmann::json::parse(EXPECTED_LEAF).dump(4));
+    }
+
+    TEST_CASE("ClipMapJsonDumperT6: Dumps the bsp nodes and leafs", "[t6][clipmap][assetdumper]")
+    {
+        MemoryManager memory;
+        auto* clipMap = GivenEmptyClipMap("maps/mp/mp_test.d3dbsp", memory);
+        auto& info = clipMap->info;
+
+        info.planeCount = 2;
+        info.planes = memory.Alloc<cplane_s>(2);
+
+        clipMap->numNodes = 1;
+        clipMap->nodes = memory.Alloc<cNode_t>(1);
+        clipMap->nodes[0].plane = &info.planes[1];
+        clipMap->nodes[0].children[0] = -1;
+        clipMap->nodes[0].children[1] = -2;
+
+        clipMap->numLeafs = 1;
+        clipMap->leafs = memory.Alloc<cLeaf_s>(1);
+        SetLeaf(clipMap->leafs[0], 1, 1);
+
+        const auto result = DumpClipMapJson(clipMap);
+
+        REQUIRE(result.at("nodes").dump() == R"([{"children":[-1,-2],"plane":1}])");
+        REQUIRE(result.at("leafs").dump(4) == nlohmann::json::array({nlohmann::json::parse(EXPECTED_LEAF)}).dump(4));
+    }
+
+    TEST_CASE("ClipMapJsonDumperT6: Dumps leaf brushes and leaf brush nodes", "[t6][clipmap][assetdumper]")
+    {
+        MemoryManager memory;
+        auto* clipMap = GivenEmptyClipMap("maps/mp/mp_test.d3dbsp", memory);
+        auto& info = clipMap->info;
+
+        info.numLeafBrushes = 3;
+        info.leafbrushes = memory.Alloc<LeafBrush>(3);
+        info.leafbrushes[0] = 4;
+        info.leafbrushes[1] = 9;
+        info.leafbrushes[2] = 2;
+
+        info.leafbrushNodesCount = 2;
+        info.leafbrushNodes = memory.Alloc<cLeafBrushNode_s>(2);
+        auto& splitNode = info.leafbrushNodes[0];
+        splitNode.axis = 2;
+        splitNode.leafBrushCount = 0;
+        splitNode.contents = 0x10001;
+        splitNode.data.children.dist = 32.0f;
+        splitNode.data.children.range = 4.5f;
+        splitNode.data.children.childOffset[0] = 1;
+        splitNode.data.children.childOffset[1] = 2;
+
+        auto& leafNode = info.leafbrushNodes[1];
+        leafNode.axis = 0;
+        leafNode.leafBrushCount = 2;
+        leafNode.contents = 1;
+        leafNode.data.leaf.brushes = &info.leafbrushes[1];
+
+        const auto result = DumpClipMapJson(clipMap);
+
+        const auto expected = nlohmann::json::parse(R"JSON(
+[
+    { "axis": 2, "leafBrushCount": 0, "contents": 65537, "dist": 32.0, "range": 4.5, "childOffset": [1, 2] },
+    { "axis": 0, "leafBrushCount": 2, "contents": 1, "firstLeafBrush": 1, "brushes": [9, 2] }
+]
+)JSON");
+
+        REQUIRE(result.at("leafBrushes").dump() == "[4,9,2]");
+        REQUIRE(result.at("leafBrushNodes").dump(4) == expected.dump(4));
     }
 } // namespace
