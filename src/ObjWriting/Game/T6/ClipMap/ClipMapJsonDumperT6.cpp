@@ -80,12 +80,12 @@ namespace
             {
                 const auto& cmodel = m_clip_map.cmodels[i];
                 jSubModels.push_back({
-                    {"index",  i                         },
-                    {"name",   std::format("*{}", i)     },
-                    {"mins",   Vec3ToJson(cmodel.mins)   },
-                    {"maxs",   Vec3ToJson(cmodel.maxs)   },
-                    {"radius", cmodel.radius             },
-                    {"leaf",   DumpLeaf(cmodel.leaf)     },
+                    {"index", i},
+                    {"name", std::format("*{}", i)},
+                    {"mins", Vec3ToJson(cmodel.mins)},
+                    {"maxs", Vec3ToJson(cmodel.maxs)},
+                    {"radius", cmodel.radius},
+                    {"leaf", DumpLeaf(cmodel.leaf)},
                 });
             }
 
@@ -110,10 +110,10 @@ namespace
             {
                 const auto& plane = m_info.planes[i];
                 jPlanes.push_back({
-                    {"normal",   Vec3ToJson(plane.normal)          },
-                    {"dist",     plane.dist                        },
-                    {"type",     static_cast<int>(plane.type)      },
-                    {"signbits", static_cast<int>(plane.signbits)  },
+                    {"normal",   Vec3ToJson(plane.normal)        },
+                    {"dist",     plane.dist                      },
+                    {"type",     static_cast<int>(plane.type)    },
+                    {"signbits", static_cast<int>(plane.signbits)},
                 });
             }
 
@@ -160,9 +160,9 @@ namespace
         {
             // Index 0 holds the flags of the sides facing the negative axis (mins), index 1 the positive axis (maxs)
             json jBrush{
-                {"mins",        Vec3ToJson(brush.mins)                                     },
-                {"maxs",        Vec3ToJson(brush.maxs)                                     },
-                {"contents",    brush.contents                                             },
+                {"mins",        Vec3ToJson(brush.mins)                                                      },
+                {"maxs",        Vec3ToJson(brush.maxs)                                                      },
+                {"contents",    brush.contents                                                              },
                 {"axialCflags", {std::to_array(brush.axial_cflags[0]), std::to_array(brush.axial_cflags[1])}},
                 {"axialSflags", {std::to_array(brush.axial_sflags[0]), std::to_array(brush.axial_sflags[1])}},
             };
@@ -205,15 +205,13 @@ namespace
                 modelName++;
 
             json jStaticModel{
-                {"model",         modelName                                },
-                {"contents",      staticModel.contents                     },
-                {"origin",        Vec3ToJson(staticModel.origin)           },
+                {"model",         modelName                                                                                                                 },
+                {"contents",      staticModel.contents                                                                                                      },
+                {"origin",        Vec3ToJson(staticModel.origin)                                                                                            },
                 {"invScaledAxis",
-                 json::array({Vec3ToJson(staticModel.invScaledAxis[0]),
-                              Vec3ToJson(staticModel.invScaledAxis[1]),
-                              Vec3ToJson(staticModel.invScaledAxis[2])})   },
-                {"absmin",        Vec3ToJson(staticModel.absmin)           },
-                {"absmax",        Vec3ToJson(staticModel.absmax)           },
+                 json::array({Vec3ToJson(staticModel.invScaledAxis[0]), Vec3ToJson(staticModel.invScaledAxis[1]), Vec3ToJson(staticModel.invScaledAxis[2])})},
+                {"absmin",        Vec3ToJson(staticModel.absmin)                                                                                            },
+                {"absmax",        Vec3ToJson(staticModel.absmax)                                                                                            },
             };
 
             // The game stores each axis divided by the model's scale
@@ -364,7 +362,7 @@ namespace
             {
                 const auto& node = m_clip_map.nodes[i];
                 jNodes.push_back({
-                    {"plane",    PlaneIndex(node.plane)                          },
+                    {"plane",    PlaneIndex(node.plane)                           },
                     // Negative children are leafs: -1 - leafIndex
                     {"children", json::array({node.children[0], node.children[1]})},
                 });

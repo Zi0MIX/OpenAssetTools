@@ -14,27 +14,9 @@ namespace
     // Taken from the game's own node type name table.
     // The name of NODE_NEGOTIATION_END is not visible in the decompilation and follows the "Begin"/"End" pair.
     constexpr const char* NODE_TYPE_NAMES[]{
-        "BAD NODE",
-        "Path",
-        "Cover Stand",
-        "Cover Crouch",
-        "Cover Crouch Window",
-        "Cover Prone",
-        "Cover Right",
-        "Cover Left",
-        "Cover Pillar",
-        "Ambush",
-        "Exposed",
-        "Conceal Stand",
-        "Conceal Crouch",
-        "Conceal Prone",
-        "Reacquire",
-        "Balcony",
-        "Scripted",
-        "Begin",
-        "End",
-        "Turret",
-        "Guard",
+        "BAD NODE", "Path",    "Cover Stand",   "Cover Crouch",   "Cover Crouch Window", "Cover Prone", "Cover Right", "Cover Left", "Cover Pillar",
+        "Ambush",   "Exposed", "Conceal Stand", "Conceal Crouch", "Conceal Prone",       "Reacquire",   "Balcony",     "Scripted",   "Begin",
+        "End",      "Turret",  "Guard",
     };
     static_assert(std::extent_v<decltype(NODE_TYPE_NAMES)> == NODE_NUMTYPES);
 
@@ -70,8 +52,8 @@ namespace
             if (m_path.pathVis && m_path.visBytes > 0)
             {
                 jRoot["pathVis"] = {
-                    {"bytes", m_path.visBytes                                 },
-                    {"hex",   BytesToHex(m_path.pathVis, m_path.visBytes)},
+                    {"bytes", m_path.visBytes},
+                    {"hex", BytesToHex(m_path.pathVis, m_path.visBytes)},
                 };
             }
         }

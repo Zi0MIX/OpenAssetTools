@@ -70,6 +70,7 @@ namespace
         REQUIRE(result.at("mins") == nlohmann::json::parse(R"({"x": -500.0, "y": -120.5, "z": 0.0})"));
         REQUIRE(result.at("maxs") == nlohmann::json::parse(R"({"x": 500.0, "y": 120.5, "z": 160.25})"));
     }
+
     TEST_CASE("XModelDumperT6: Dumps collision surfaces and contents", "[t6][xmodel][assetdumper]")
     {
         Zone zone("MockZone", 0, GameId::T6, GamePlatform::PC);

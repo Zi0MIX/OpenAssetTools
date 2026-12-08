@@ -193,6 +193,7 @@ namespace
         REQUIRE(result.at("nodes").at(0).at("links").dump(4) == expected.dump(4));
         REQUIRE(result.at("nodes").at(1).at("links") == nlohmann::json::array());
     }
+
     TEST_CASE("GameWorldJsonDumperT6: Dumps path node lookup tree", "[t6][gameworld][assetdumper]")
     {
         GameWorldFixture fixture;

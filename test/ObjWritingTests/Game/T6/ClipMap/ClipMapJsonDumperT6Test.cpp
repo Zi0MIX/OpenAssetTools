@@ -137,6 +137,7 @@ namespace
 
         REQUIRE(result.at("submodels").dump(4) == expected.dump(4));
     }
+
     TEST_CASE("ClipMapJsonDumperT6: Dumps planes and materials", "[t6][clipmap][assetdumper]")
     {
         MemoryManager memory;
@@ -286,6 +287,7 @@ namespace
         REQUIRE(result.at("materials").size() == 1);
         REQUIRE(result.at("materials").at(0).at("name") == "inline_material");
     }
+
     TEST_CASE("ClipMapJsonDumperT6: Dumps static models", "[t6][clipmap][assetdumper]")
     {
         MemoryManager memory;
@@ -412,6 +414,7 @@ namespace
         REQUIRE(result.at("partitions").dump(4) == expectedPartitions.dump(4));
         REQUIRE(result.at("aabbTrees").dump(4) == expectedAabbTrees.dump(4));
     }
+
     void SetLeaf(cLeaf_s& leaf, const int leafBrushNode, const int brushContents)
     {
         leaf.firstCollAabbIndex = 3;

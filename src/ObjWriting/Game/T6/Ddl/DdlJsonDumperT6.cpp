@@ -91,10 +91,10 @@ namespace
             }
 
             return json{
-                {"index",   index                                  },
-                {"name",    structDef.name ? structDef.name : ""   },
-                {"size",    structDef.size                         },
-                {"members", std::move(jMembers)                    },
+                {"index",   index                               },
+                {"name",    structDef.name ? structDef.name : ""},
+                {"size",    structDef.size                      },
+                {"members", std::move(jMembers)                 },
             };
         }
 
@@ -108,9 +108,9 @@ namespace
             }
 
             return json{
-                {"index",   index                              },
-                {"name",    enumDef.name ? enumDef.name : ""   },
-                {"members", std::move(jMembers)                },
+                {"index",   index                           },
+                {"name",    enumDef.name ? enumDef.name : ""},
+                {"members", std::move(jMembers)             },
             };
         }
 
