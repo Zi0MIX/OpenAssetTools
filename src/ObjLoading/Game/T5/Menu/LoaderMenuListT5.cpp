@@ -11,6 +11,7 @@
 #include "Utils/StringUtils.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <format>
 #include <optional>
 #include <sstream>
