@@ -518,4 +518,40 @@ namespace
         REQUIRE(result.at("leafBrushes").dump() == "[4,9,2]");
         REQUIRE(result.at("leafBrushNodes").dump(4) == expected.dump(4));
     }
+
+    TEST_CASE("ClipMapJsonDumperT6: Derives static model scale and axis with the same rounding on every platform", "[t6][clipmap][assetdumper]")
+    {
+        MemoryManager memory;
+        auto* clipMap = GivenEmptyClipMap("maps/mp/mp_test.d3dbsp", memory);
+
+        auto* xmodel = memory.Alloc<XModel>();
+        xmodel->name = "p6_debris_rubble";
+
+        // A rotated and scaled static model from mp_raid.
+        // Computing in float gives a different last bit on MSVC (SSE) and 32 bit gcc (x87),
+        // so the result must be the correctly rounded value of the exact computation.
+        clipMap->numStaticModels = 1;
+        clipMap->staticModelList = memory.Alloc<cStaticModel_s>(1);
+        auto& staticModel = clipMap->staticModelList[0];
+        staticModel.xmodel = xmodel;
+        SetVec3(staticModel.invScaledAxis[0], -0.715224504f, -1.58358145f, 0.108580589f);
+        SetVec3(staticModel.invScaledAxis[1], 1.58574367f, -0.718121648f, -0.0280091856f);
+        SetVec3(staticModel.invScaledAxis[2], 0.0702637509f, 0.0873914361f, 1.73738062f);
+
+        const auto result = DumpClipMapJson(clipMap);
+        const auto& jStaticModel = result.at("staticModels").at(0);
+
+        REQUIRE(jStaticModel.at("scale").get<float>() == 0.574383974f);
+
+        const float expectedAxis[3][3]{
+            {-0.410813481f, -0.909583807f, 0.0623669475f },
+            {0.910825729f,  -0.412477553f, -0.0160880275f},
+            {0.040358372f,  0.0501962379f, 0.997923553f  },
+        };
+        for (auto row = 0u; row < 3u; row++)
+        {
+            for (auto column = 0u; column < 3u; column++)
+                REQUIRE(jStaticModel.at("axis").at(row).at(column).get<float>() == expectedAxis[row][column]);
+        }
+    }
 } // namespace

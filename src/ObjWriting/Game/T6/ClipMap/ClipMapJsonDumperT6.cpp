@@ -214,17 +214,27 @@ namespace
                 {"absmax",        Vec3ToJson(staticModel.absmax)                                                                                            },
             };
 
-            // The game stores each axis divided by the model's scale
+            // The game stores each axis divided by the model's scale.
+            // Computed in double and rounded to float once, so that MSVC (SSE) and 32 bit gcc (x87) produce the same values.
             const auto& axis0 = staticModel.invScaledAxis[0];
-            const auto invScale = std::sqrt(axis0.x * axis0.x + axis0.y * axis0.y + axis0.z * axis0.z);
-            if (invScale > 0.0f)
+            const double x = axis0.x;
+            const double y = axis0.y;
+            const double z = axis0.z;
+            const double invScale = std::sqrt(x * x + y * y + z * z);
+            if (invScale > 0.0)
             {
-                const auto scale = 1.0f / invScale;
+                const double scale = 1.0 / invScale;
                 auto jAxis = json::array();
                 for (const auto& row : staticModel.invScaledAxis)
-                    jAxis.push_back(json::array({row.x * scale, row.y * scale, row.z * scale}));
+                {
+                    jAxis.push_back(json::array({
+                        static_cast<float>(row.x * scale),
+                        static_cast<float>(row.y * scale),
+                        static_cast<float>(row.z * scale),
+                    }));
+                }
 
-                jStaticModel["scale"] = scale;
+                jStaticModel["scale"] = static_cast<float>(scale);
                 jStaticModel["axis"] = std::move(jAxis);
             }
 
