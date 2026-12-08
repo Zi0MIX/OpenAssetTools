@@ -1138,9 +1138,8 @@ void MenuPrecompiler::PushNumberToken(const std::int32_t intValue, const double 
         const auto floatValueSingle = static_cast<float>(floatValue);
         token.m_string = std::format("{:.2f}", std::abs(floatValueSingle));
         token.m_subtype = number::DECIMAL | number::FLOAT | number::LONG;
-        token.m_int_value = floatValue > -9223372036854775808.0 && floatValue < 9223372036854775808.0
-                                ? static_cast<std::uint32_t>(static_cast<long long>(floatValue))
-                                : 0u;
+        token.m_int_value =
+            floatValue > -9223372036854775808.0 && floatValue < 9223372036854775808.0 ? static_cast<std::uint32_t>(static_cast<long long>(floatValue)) : 0u;
         token.m_float_value = floatValue;
     }
     UnreadSourceToken(token);
@@ -1437,8 +1436,8 @@ bool MenuPrecompiler::EvaluateTokens(const std::vector<ScriptToken>& tokens, std
             }
 
             if (!integer
-                && (op == punctuation::BIN_NOT || op == punctuation::MOD || op == punctuation::RSHIFT || op == punctuation::LSHIFT
-                    || op == punctuation::BIN_AND || op == punctuation::BIN_OR || op == punctuation::BIN_XOR))
+                && (op == punctuation::BIN_NOT || op == punctuation::MOD || op == punctuation::RSHIFT || op == punctuation::LSHIFT || op == punctuation::BIN_AND
+                    || op == punctuation::BIN_OR || op == punctuation::BIN_XOR))
             {
                 Error(std::format("illigal operator {} on floating point operands", token.m_string));
                 return false;

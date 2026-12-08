@@ -996,8 +996,7 @@ namespace
         // Like vanilla and mod menus that end include directives with a semicolon, which the game skips
         MenuTestContext test;
         test.m_search_path.AddFileData("ui/names.inc", "#define MENU_NAME \"included\"\n#undef UNUSED\n");
-        test.m_search_path.AddFileData("ui/after.menu",
-                                       "#include \"ui/names.inc\"; { menuDef { name MENU_NAME } }\n");
+        test.m_search_path.AddFileData("ui/after.menu", "#include \"ui/names.inc\"; { menuDef { name MENU_NAME } }\n");
 
         const auto* menuList = test.Load("ui/after.menu");
         REQUIRE(menuList);
@@ -1025,8 +1024,7 @@ namespace
         // The game reports "recursive define (removed recursion)" as an error
         MenuTestContext test;
         test.m_search_path.AddFileData("ui/names.inc", "#define MENU_NAME \"included\"\n");
-        test.m_search_path.AddFileData("ui/after.menu",
-                                       "#include \"ui/names.inc\" { menuDef { name MENU_NAME } }\n");
+        test.m_search_path.AddFileData("ui/after.menu", "#include \"ui/names.inc\" { menuDef { name MENU_NAME } }\n");
 
         CHECK_FALSE(test.Load("ui/after.menu"));
     }
@@ -1103,12 +1101,12 @@ namespace
         CHECK(menuList->Asset()->menus[0]->window.name == "valid"s);
     }
 
-    TEST_CASE("LoaderMenuListT5: A conditional block an included file with comments leaves open applies to the including file",
-              "[t5][menu][assetloader]")
+    TEST_CASE("LoaderMenuListT5: A conditional block an included file with comments leaves open applies to the including file", "[t5][menu][assetloader]")
     {
         // Like vanilla ui_mp/game_options.inc, which never closes its #ifndef A_BUTTON_OFFSET_X.
         // EndOfScript is false for files that contained comments, so the game does not close the block at the end of the file.
-        const auto [condition, menuCount] = GENERATE(std::pair<std::string, unsigned>{"#ifndef NOT_DEFINED", 1u}, std::pair<std::string, unsigned>{"#if 0", 0u});
+        const auto [condition, menuCount] =
+            GENERATE(std::pair<std::string, unsigned>{"#ifndef NOT_DEFINED", 1u}, std::pair<std::string, unsigned>{"#if 0", 0u});
 
         MenuTestContext test;
         test.m_search_path.AddFileData("ui/leak.inc", condition + " // comment\n#define MENU_NAME \"leaked\"\n");
@@ -1129,11 +1127,10 @@ namespace
     {
         // The block still belongs to the freed file, so the including file cannot close it.
         // Whether a file included later can close it depends on where the game puts that file in memory.
-        const auto [menuText, otherText] = GENERATE(std::pair<std::string, std::string>{"#include \"ui/leak.inc\"\n#endif\n{ }\n", ""},
-                                                    std::pair<std::string, std::string>{"#include \"ui/leak.inc\"\n#include \"ui/other.inc\"\n{ }\n",
-                                                                                        "#endif\n"},
-                                                    std::pair<std::string, std::string>{"#include \"ui/leak.inc\"\n#include \"ui/other.inc\"\n{ }\n",
-                                                                                        "#define OTHER\n"});
+        const auto [menuText, otherText] =
+            GENERATE(std::pair<std::string, std::string>{"#include \"ui/leak.inc\"\n#endif\n{ }\n", ""},
+                     std::pair<std::string, std::string>{"#include \"ui/leak.inc\"\n#include \"ui/other.inc\"\n{ }\n", "#endif\n"},
+                     std::pair<std::string, std::string>{"#include \"ui/leak.inc\"\n#include \"ui/other.inc\"\n{ }\n", "#define OTHER\n"});
 
         MenuTestContext test;
         test.m_search_path.AddFileData("ui/leak.inc", "#ifndef NOT_DEFINED // comment\n");
