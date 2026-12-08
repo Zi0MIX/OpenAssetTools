@@ -27,7 +27,7 @@ bool IncludingStreamProxy::ExtractIncludeFilename(const ParserLine& line,
     auto currentPos = includeDirectivePosition;
     bool isDoubleQuotes;
 
-    while (isspace(line.m_line[currentPos]))
+    while (isspace(static_cast<unsigned char>(line.m_line[currentPos])))
     {
         if (currentPos++ >= line.m_line.size())
             throw ParsingException(CreatePos(line, currentPos - 1), INCLUDE_QUOTES_ERROR);
@@ -137,14 +137,14 @@ bool IncludingStreamProxy::MatchPragmaOnceDirective(const ParserLine& line, cons
     return true;
 }
 
-void IncludingStreamProxy::SetConditionalBlockState(std::function<bool()> isInActiveBlock)
+void IncludingStreamProxy::SetConditionalBlockState(std::function<bool(const ParserLine& line)> isInActiveBlock)
 {
     m_is_in_active_block = std::move(isInActiveBlock);
 }
 
 bool IncludingStreamProxy::MatchDirectives(const ParserLine& line)
 {
-    if (m_is_in_active_block && !m_is_in_active_block())
+    if (m_is_in_active_block && !m_is_in_active_block(line))
         return false;
 
     size_t directiveStartPos, directiveEndPos;

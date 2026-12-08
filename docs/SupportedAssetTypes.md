@@ -241,17 +241,30 @@ T5 menus and localized strings:
   - Names inside of numbers (read like the game reads them, so `0x1F` is `0x1` followed by `F`) and inside of single
     quotes are not expanded. Substituted arguments and expansions stay separate tokens from the text around them.
   - `##` merges a name with a name or a number and a string with a string. Other merges fail in the game and are errors.
+    Like the game, a number loses its `l` and `u` suffixes when it is merged (`mode##1u` is `mode1`).
   - The parameters of a macro may start on a later line. Only parentheses nest inside of them. A macro defined with
     empty parentheses takes no parameters. Too many parameters are an error, too few a warning (the missing ones are
-    empty), and a macro with parameters used without any is an error.
+    empty), and a macro with parameters used without any, parameters that are not closed before the end of the file and
+    two parameters of the same name are errors.
   - A `\` inside of a macro definition always continues it and is dropped. The line following an included file whose
     last line ends with `\` continues that definition even when it is an `#include`, and a `//` comment ending with `\`
     does not continue on the next line.
-- Precompiler directives behave like the game's. Conditional blocks end with the file they start in (a missing `#endif`
-  is a warning). `#pragma` is ignored with a warning, like the game. `#error` in an active block, `#line`, `#eval`,
-  `#evalfloat`, unknown directives and a directive expanded from a macro fail in the game and are errors. The game runs a
-  directive after the text before it on the same line; that is not supported and is an error. Text after an `#include`
-  on the same line (such as the `;` that many menus end includes with) is read after the included file, like the game.
+  - The game concatenates literals in single quotes that follow each other in a file, but keeps a literal from a macro
+    expansion apart from a literal next to it. An expansion that starts or ends with a literal next to another literal is
+    therefore not supported and is an error.
+- Precompiler directives behave like the game's. Whitespace may follow the `#` and a directive name ends where a name
+  ends (`#if(1)`). Conditional blocks end with the file they start in (a missing `#endif` is a warning), and `#elif`,
+  `#else` and `#endif` for a block of another file, `#else` after `#else` and `#elif` after `#else` are errors.
+  `#pragma` is ignored with a warning, like the game. `#error` in an active block, `#line`, `#eval`, `#evalfloat`, unknown
+  directives and a directive expanded from a macro fail in the game and are errors. The game runs a directive after the
+  text before it on the same line; that is not supported and is an error. Text after an `#include` on the same line (such
+  as the `;` that many menus end includes with) is read after the included file, like the game.
+- Conditions of `#if` and `#elif` are evaluated with integer values like the game (`#if 0.5` is false, `0b10` is 2) and
+  `defined NAME` works without parentheses. A name that is not a macro, strings and literals cannot be evaluated by the game
+  and are errors. The game has its own interpretation of the conditional operator `?:`, which no menu uses, so it is not
+  supported in conditions and is an error.
+- Like the game, strings longer than 1020 characters (including strings concatenated with them), names of 1024
+  characters or more and numbers of 1023 characters or more are errors.
 - Include paths may use either slash and repeated separators count as one. Expressions from included files keep the
   path with single backslashes for debugging, like the game's. A file that includes itself, a macro that refers to itself
   (the game removes the reference with an error) and macros that keep expanding into each other (the game hangs) are
@@ -264,7 +277,7 @@ T5 menus and localized strings:
 - Problems the game deliberately tolerates are warnings: a `visible when` expression that cannot be compiled (the game uses
   the number value of the keyword instead), numbers of `elementtype` and the optional alignment of list box columns that
   cannot be parsed, malformed expressions such as a missing operand (the game compiles them as they are) and anything after
-  the closing `}` of a menu list.
+  the closing `}` of a menu list, which is never read, even when it is malformed.
 - Localized strings can also be loaded from `localizedstrings/<name>.str` without a language folder. The Linker option
   `--localize-prefix-keys` prefixes the keys of a localize file with its upper case name (`MOD` for `mod.str`) like the Mod
   Tools do, for `.str` files that contain the keys without their prefix.

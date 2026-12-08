@@ -14,7 +14,7 @@ bool AbstractDirectiveStreamProxy::SkipWhitespace(const ParserLine& line, size_t
         if (position >= line.m_line.size())
             return false;
 
-        if (isspace(line.m_line[position]))
+        if (isspace(static_cast<unsigned char>(line.m_line[position])))
             position++;
         else
             break;
@@ -51,7 +51,7 @@ bool AbstractDirectiveStreamProxy::ExtractIdentifier(const ParserLine& line, siz
             return !firstChar;
 
         const auto c = line.m_line[position];
-        if (isalpha(c) || c == '_' || !firstChar && isdigit(c))
+        if (isalpha(static_cast<unsigned char>(c)) || c == '_' || !firstChar && isdigit(static_cast<unsigned char>(c)))
         {
             position++;
         }
@@ -96,14 +96,16 @@ bool AbstractDirectiveStreamProxy::MatchNextString(const ParserLine& line, size_
 
 void AbstractDirectiveStreamProxy::RejectTextBeforeDirective(const ParserLine& line, const size_t directiveStartPosition)
 {
-    if (line.m_line.find_first_not_of(" \t\r\n\v\f") < directiveStartPosition)
-        throw ParsingException(CreatePos(line, directiveStartPosition), "Text before a precompiler directive on the same line is not supported");
+    // With game precompiler semantics whitespace may separate the "#" from the directive name
+    const auto hashPosition = line.m_line.rfind('#', directiveStartPosition);
+    if (hashPosition != std::string::npos && line.m_line.find_first_not_of(" \t\r\n\v\f") < hashPosition)
+        throw ParsingException(CreatePos(line, hashPosition), "Text before a precompiler directive on the same line is not supported");
 }
 
 bool AbstractDirectiveStreamProxy::FindDirective(const ParserLine& line,
                                                  size_t& directiveStartPosition,
                                                  size_t& directiveEndPos,
-                                                 const bool singleQuoteLiterals)
+                                                 const bool gamePrecompilerSemantics)
 {
     directiveStartPosition = 0;
     char stringQuote = 0;
@@ -124,7 +126,7 @@ bool AbstractDirectiveStreamProxy::FindDirective(const ParserLine& line,
             continue;
         }
 
-        if (c == '"' || (c == '\'' && singleQuoteLiterals))
+        if (c == '"' || (c == '\'' && gamePrecompilerSemantics))
         {
             stringQuote = c;
             continue;
@@ -139,6 +141,24 @@ bool AbstractDirectiveStreamProxy::FindDirective(const ParserLine& line,
         // Neither does the start of a hash string like #"name"
         if (directiveStartPosition + 1 < line.m_line.size() && line.m_line[directiveStartPosition + 1] == '"')
             continue;
+
+        if (gamePrecompilerSemantics)
+        {
+            // Like PC_ReadDirective, the directive is the name token after the "#": whitespace may come before it and it ends where a name ends
+            auto nameStart = directiveStartPosition + 1;
+            while (nameStart < line.m_line.size() && (line.m_line[nameStart] == ' ' || line.m_line[nameStart] == '\t'))
+                nameStart++;
+
+            directiveStartPosition = nameStart - 1;
+            directiveEndPos = nameStart;
+            while (directiveEndPos < line.m_line.size()
+                   && (isalnum(static_cast<unsigned char>(line.m_line[directiveEndPos])) || line.m_line[directiveEndPos] == '_'))
+            {
+                directiveEndPos++;
+            }
+
+            return true;
+        }
 
         directiveEndPos = directiveStartPosition + 1;
         for (; directiveEndPos < line.m_line.size(); directiveEndPos++)

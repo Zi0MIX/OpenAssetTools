@@ -83,6 +83,9 @@ namespace
     constexpr int NUMBER_LONG = 0x2000;
     constexpr int NUMBER_UNSIGNED = 0x4000;
 
+    // The size of the token buffer of the games' script parser, including the terminating NUL
+    constexpr size_t MAX_TOKEN = 1024u;
+
     constexpr bool IsDigit(const char c)
     {
         return c >= '0' && c <= '9';
@@ -402,6 +405,13 @@ bool MenuTokenizer::ReadString(MenuToken& token, char quote)
 
     while (true)
     {
+        // Like PS_ReadString, which keeps the opening quote in a token of MAX_TOKEN (1024) characters
+        if (token.m_string.size() >= MAX_TOKEN - 2u)
+        {
+            ReportError(std::format("string longer than MAX_TOKEN = {}", MAX_TOKEN));
+            return false;
+        }
+
         const auto c = PeekChar();
         if (c == '\\')
         {
@@ -450,7 +460,7 @@ bool MenuTokenizer::ReadString(MenuToken& token, char quote)
     return true;
 }
 
-void MenuTokenizer::ReadNumber(MenuToken& token)
+bool MenuTokenizer::ReadNumber(MenuToken& token)
 {
     token.m_type = MenuTokenType::NUMBER;
 
@@ -522,12 +532,21 @@ void MenuTokenizer::ReadNumber(MenuToken& token)
         }
     }
 
+    // Like PS_ReadNumber, which fails before a decimal number reaches MAX_TOKEN - 1 characters and other numbers MAX_TOKEN
+    if (token.m_string.size() >= ((token.m_subtype & (NUMBER_HEX | NUMBER_BINARY)) ? MAX_TOKEN : MAX_TOKEN - 1u))
+    {
+        ReportError(std::format("number longer than MAX_TOKEN = {}", MAX_TOKEN));
+        return false;
+    }
+
     EvaluateNumber(token.m_string, token.m_subtype, token.m_int_value, token.m_float_value);
     if (!(token.m_subtype & NUMBER_FLOAT))
         token.m_subtype |= NUMBER_INTEGER;
+
+    return true;
 }
 
-void MenuTokenizer::ReadName(MenuToken& token)
+bool MenuTokenizer::ReadName(MenuToken& token)
 {
     token.m_type = MenuTokenType::NAME;
     do
@@ -536,7 +555,15 @@ void MenuTokenizer::ReadName(MenuToken& token)
         Advance();
     } while (IsNameChar(PeekChar()));
 
+    // Like PS_ReadName
+    if (token.m_string.size() >= MAX_TOKEN)
+    {
+        ReportError(std::format("name longer than MAX_TOKEN = {}", MAX_TOKEN));
+        return false;
+    }
+
     token.m_subtype = static_cast<int>(token.m_string.size());
+    return true;
 }
 
 bool MenuTokenizer::ReadPunctuation(MenuToken& token)
@@ -587,16 +614,10 @@ bool MenuTokenizer::ReadRawToken(MenuToken& token)
         return ReadString(token, c);
 
     if (IsDigit(c) || (c == '.' && IsDigit(next)))
-    {
-        ReadNumber(token);
-        return true;
-    }
+        return ReadNumber(token);
 
     if (IsNameStart(c))
-    {
-        ReadName(token);
-        return true;
-    }
+        return ReadName(token);
 
     if (ReadPunctuation(token))
         return true;

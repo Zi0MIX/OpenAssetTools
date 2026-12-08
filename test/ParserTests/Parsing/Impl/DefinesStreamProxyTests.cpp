@@ -1911,4 +1911,176 @@ namespace test::parsing::impl::defines_stream_proxy
 
         REQUIRE_THROWS_MATCHES(proxy.NextLine(), ParsingException, MessageMatches(ContainsSubstring(message)));
     }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics evaluate conditions with integer values", "[parsing][parsingstream]")
+    {
+        // Like PC_Directive_if, which uses the integer value of number tokens
+        const auto [condition, expected] = GENERATE(std::pair<std::string, std::string>{"#if 0.5", ""},
+                                                    std::pair<std::string, std::string>{"#if 1.9 == 1", "yes"},
+                                                    std::pair<std::string, std::string>{"#if 0b10 == 2", "yes"},
+                                                    std::pair<std::string, std::string>{"#if 0x1A == 26", "yes"},
+                                                    std::pair<std::string, std::string>{"#if 3 / 2 == 1", "yes"},
+                                                    std::pair<std::string, std::string>{"#if(1)", "yes"},
+                                                    std::pair<std::string, std::string>{"#  if 1", "yes"});
+
+        const std::vector<std::string> lines{
+            condition,
+            "yes",
+            "#endif",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        ExpectLine(&proxy, 1, "");
+        ExpectLine(&proxy, 2, expected);
+        ExpectLine(&proxy, 3, "");
+        REQUIRE(proxy.Eof());
+    }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics allow whitespace after the hash of a directive", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "# define X 1",
+            "\t#\tifdef X",
+            "X",
+            "# endif",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        ExpectLine(&proxy, 1, "");
+        ExpectLine(&proxy, 2, "");
+        ExpectLine(&proxy, 3, "1");
+        ExpectLine(&proxy, 4, "");
+        REQUIRE(proxy.Eof());
+    }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics do not keep number suffixes when merging", "[parsing][parsingstream]")
+    {
+        // PS_ReadNumber does not keep the suffixes in the text of the number token that PC_MergeTokens joins
+        const std::vector<std::string> lines{
+            "#define CAT(a, b) a##b",
+            "CAT(mode, 1u) CAT(x, 2L)",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        ExpectLine(&proxy, 1, "");
+        const auto line = proxy.NextLine();
+        CHECK(line.m_line.find("mode1 ") != std::string::npos);
+        CHECK(line.m_line.find("x2") != std::string::npos);
+        CHECK(line.m_line.find('u') == std::string::npos);
+        CHECK(line.m_line.find('L') == std::string::npos);
+    }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics fail on unsupported or misplaced usages", "[parsing][parsingstream]")
+    {
+        const auto [lines, message] = GENERATE(
+            std::pair<std::vector<std::string>, std::string>{
+                {"#define M(x) x", "name M(", "a"},
+                "are not closed"
+        },
+            std::pair<std::vector<std::string>, std::string>{{"#define CHAR 'a'", "CHAR 'b'"}, "literal next to another literal"},
+            std::pair<std::vector<std::string>, std::string>{{"#define CHAR 'a'", "'b' CHAR"}, "literal next to another literal"});
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        REQUIRE_THROWS_MATCHES(
+            [&proxy]
+            {
+                while (!proxy.Eof())
+                    proxy.NextLine();
+                proxy.NextLine();
+            }(),
+            ParsingException,
+            MessageMatches(ContainsSubstring(message)));
+    }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics fail on ending the conditional block of another file", "[parsing][parsingstream]")
+    {
+        const auto directive = GENERATE(std::string("#endif"), std::string("#else"), std::string("#elif 1"));
+
+        const std::vector<std::string> lines{
+            "#if 1",
+            "after",
+            "#endif",
+        };
+
+        MockParserLineStream mockStream(lines);
+        mockStream.AddIncludeLines("inc", {directive});
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        ExpectLine(&proxy, 1, "");
+        REQUIRE(proxy.IncludeFile("inc"));
+        REQUIRE_THROWS_MATCHES(proxy.NextLine(), ParsingException, MessageMatches(ContainsSubstring("Misplaced #")));
+    }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics accept defined without parentheses", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "#define YES",
+            "#if defined YES && !defined NO",
+            "yes",
+            "#endif",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        ExpectLine(&proxy, 1, "");
+        ExpectLine(&proxy, 2, "");
+        ExpectLine(&proxy, 3, "yes");
+        ExpectLine(&proxy, 4, "");
+        REQUIRE(proxy.Eof());
+    }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics fail on conditions the games cannot evaluate", "[parsing][parsingstream]")
+    {
+        const auto [condition, message] = GENERATE(std::pair<std::string, std::string>{"#if NOPE", "\"NOPE\" in a condition, it is not defined"},
+                                                   std::pair<std::string, std::string>{"#if \"abc\"", "Strings and literals cannot be evaluated"},
+                                                   std::pair<std::string, std::string>{"#if 'a'", "Strings and literals cannot be evaluated"},
+                                                   std::pair<std::string, std::string>{"#if 1 ? 0 : 1", "conditional operator is not supported"});
+
+        const std::vector<std::string> lines{condition, "x", "#endif"};
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        REQUIRE_THROWS_MATCHES(proxy.NextLine(), ParsingException, MessageMatches(ContainsSubstring(message)));
+    }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics fail on misplaced else and elif", "[parsing][parsingstream]")
+    {
+        const auto [directive, message] =
+            GENERATE(std::pair<std::string, std::string>{"#else", "#else after #else"}, std::pair<std::string, std::string>{"#elif 1", "Misplaced #elif"});
+
+        const std::vector<std::string> lines{"#if 0", "#else", directive, "#endif"};
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        ExpectLine(&proxy, 1, "");
+        ExpectLine(&proxy, 2, "");
+        REQUIRE_THROWS_MATCHES(proxy.NextLine(), ParsingException, MessageMatches(ContainsSubstring(message)));
+    }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics fail on macro parameters with the same name", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{"#define S(x, x) x"};
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        REQUIRE_THROWS_MATCHES(proxy.NextLine(), ParsingException, MessageMatches(ContainsSubstring("Two parameters of the macro are called \"x\"")));
+    }
 } // namespace test::parsing::impl::defines_stream_proxy

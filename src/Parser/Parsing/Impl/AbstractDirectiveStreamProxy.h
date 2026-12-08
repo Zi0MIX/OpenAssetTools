@@ -24,8 +24,12 @@ protected:
     static bool MatchNextString(const ParserLine& line, size_t& position, const char* str, size_t len);
 
     /**
-     * rief Finds the "#" of a directive outside of strings.
-     * \param singleQuoteLiterals Whether text in single quotes is a literal like a string, as in the precompiler of the games.
+     * \brief Finds the "#" of a directive outside of strings.
+     * \param directiveStartPosition Receives the position of the "#", or with game precompiler semantics the position just before the
+     * directive name, which may follow the "#" after whitespace
+     * \param directiveEndPos Receives the end of the directive name
+     * \param gamePrecompilerSemantics Like the precompiler of the games: text in single quotes is a literal like a string, whitespace may
+     * follow the "#" and the directive name ends at the first character that cannot be part of a name, as in "#if(1)"
      */
-    static bool FindDirective(const ParserLine& line, size_t& directiveStartPosition, size_t& directiveEndPos, bool singleQuoteLiterals = false);
+    static bool FindDirective(const ParserLine& line, size_t& directiveStartPosition, size_t& directiveEndPos, bool gamePrecompilerSemantics = false);
 };

@@ -80,8 +80,8 @@ namespace menu::t5
         bool ReadRawToken(MenuToken& token);
         bool ReadString(MenuToken& token, char quote);
         bool ReadEscapeCharacter(char& out);
-        void ReadNumber(MenuToken& token);
-        void ReadName(MenuToken& token);
+        bool ReadNumber(MenuToken& token);
+        bool ReadName(MenuToken& token);
         bool ReadPunctuation(MenuToken& token);
         void ReportError(const std::string& message);
 

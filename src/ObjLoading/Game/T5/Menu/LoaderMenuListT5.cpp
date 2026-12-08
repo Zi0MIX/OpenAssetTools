@@ -91,10 +91,12 @@ namespace
             // Includes in inactive conditional blocks (like "#ifndef PC") must not be resolved.
             // Neither are includes on a line that continues a macro definition or the parameters of a macro: the game reads the line as part of them,
             // which happens when the last line of an included file ends with "\\" and the next line of the including file is an include.
-            const auto* definesPtr = defines.get();
+            // The conditional blocks of an included file end with it, so a line of the including file may make the blocks active again.
+            auto* definesPtr = defines.get();
             includingPtr->SetConditionalBlockState(
-                [definesPtr]
+                [definesPtr](const ParserLine& line)
                 {
+                    definesPtr->PrepareForLine(line);
                     return definesPtr->IsInActiveBlock() && !definesPtr->IsInDefine() && !definesPtr->IsInMacroUsage();
                 });
             m_streams.emplace_back(std::move(defines));
@@ -150,8 +152,10 @@ namespace
             return std::nullopt;
         }
 
+        // An unclosed block comment hides the rest of the file. That is only an error when the game needs something from there.
         std::string text;
         text.reserve(rawText.size());
+        auto unclosedBlockComment = false;
         for (auto pos = 0uz; pos < rawText.size();)
         {
             if (rawText[pos] == '/' && pos + 1 < rawText.size() && rawText[pos + 1] == '/')
@@ -165,8 +169,8 @@ namespace
                 const auto commentEnd = rawText.find("*/", pos + 2);
                 if (commentEnd == std::string::npos)
                 {
-                    con::error("{}: missing end of a block comment", fileName);
-                    return std::nullopt;
+                    unclosedBlockComment = true;
+                    break;
                 }
 
                 pos = commentEnd + 2;
@@ -176,70 +180,110 @@ namespace
             text += rawText[pos++];
         }
 
-        std::vector<std::string> tokens;
-        auto pos = 0uz;
-        while (pos < text.size())
+        // Tokens are read one at a time like the game's Com_Parse, which never reads past the closing "}" of the list
+        enum class TokenResult : uint8_t
         {
-            const auto c = text[pos];
-            if (static_cast<signed char>(c) <= ' ')
-            {
+            TOKEN,
+            END,
+            ERROR
+        };
+        auto pos = 0uz;
+        const auto readToken = [&](std::string& token)
+        {
+            while (pos < text.size() && static_cast<signed char>(text[pos]) <= ' ')
                 pos++;
-                continue;
-            }
 
+            if (pos >= text.size())
+                return TokenResult::END;
+
+            const auto c = text[pos];
             if (c == '"')
             {
                 const auto end = text.find('"', pos + 1);
                 if (end == std::string::npos)
                 {
                     con::error("{}: missing closing quote", fileName);
-                    return std::nullopt;
+                    return TokenResult::ERROR;
                 }
 
-                tokens.emplace_back(text.substr(pos + 1, end - pos - 1));
+                token = text.substr(pos + 1, end - pos - 1);
                 pos = end + 1;
-                continue;
+                return TokenResult::TOKEN;
             }
 
             if (c == '{' || c == '}')
             {
-                tokens.emplace_back(1, c);
+                token = std::string(1, c);
                 pos++;
-                continue;
+                return TokenResult::TOKEN;
             }
 
             const auto start = pos;
             while (pos < text.size() && static_cast<signed char>(text[pos]) > ' ' && text[pos] != '{' && text[pos] != '}' && text[pos] != '"')
                 pos++;
-            tokens.emplace_back(text.substr(start, pos - start));
-        }
+            token = text.substr(start, pos - start);
+            return TokenResult::TOKEN;
+        };
+        const auto reportUnexpectedEnd = [&](const char* expected)
+        {
+            if (unclosedBlockComment)
+                con::error("{}: missing end of a block comment", fileName);
+            else
+                con::error("{}: {}", fileName, expected);
+        };
 
         std::vector<std::string> menuFiles;
-        for (auto i = 0uz; i < tokens.size(); i++)
+        std::string token;
+        while (true)
         {
-            if (tokens[i] == "}")
+            auto result = readToken(token);
+            if (result == TokenResult::ERROR)
+                return std::nullopt;
+            if (result == TokenResult::END)
+                break;
+
+            if (token == "}")
             {
-                if (i + 1 < tokens.size())
+                const auto rest = std::ranges::find_if(text.begin() + static_cast<std::ptrdiff_t>(pos),
+                                                       text.end(),
+                                                       [](const char rc)
+                                                       {
+                                                           return static_cast<signed char>(rc) > ' ';
+                                                       });
+                if (rest != text.end() || unclosedBlockComment)
                     con::warn("{}: ignoring everything after the closing '}}' like the game does", fileName);
                 break;
             }
 
-            if (!utils::StringEqualsIgnoreCase(tokens[i], "loadmenu"))
+            if (!utils::StringEqualsIgnoreCase(token, "loadmenu"))
                 continue;
 
-            if (++i >= tokens.size() || tokens[i] != "{")
+            result = readToken(token);
+            if (result == TokenResult::ERROR)
+                return std::nullopt;
+            if (result == TokenResult::END || token != "{")
             {
-                con::error("{}: expected '{{' after loadMenu", fileName);
+                if (result == TokenResult::END)
+                    reportUnexpectedEnd("expected '{' after loadMenu");
+                else
+                    con::error("{}: expected '{{' after loadMenu", fileName);
                 return std::nullopt;
             }
 
-            for (i++; i < tokens.size() && tokens[i] != "}"; i++)
-                menuFiles.emplace_back(tokens[i]);
-
-            if (i >= tokens.size())
+            while (true)
             {
-                con::error("{}: missing '}}' at the end of a loadMenu block", fileName);
-                return std::nullopt;
+                result = readToken(token);
+                if (result == TokenResult::ERROR)
+                    return std::nullopt;
+                if (result == TokenResult::END)
+                {
+                    reportUnexpectedEnd("missing '}' at the end of a loadMenu block");
+                    return std::nullopt;
+                }
+                if (token == "}")
+                    break;
+
+                menuFiles.emplace_back(token);
             }
         }
 
