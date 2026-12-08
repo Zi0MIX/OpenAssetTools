@@ -209,6 +209,14 @@ namespace test::game::t5::menu
         const auto passed = Precompile(arguments);
         REQUIRE(passed);
         CHECK(passed->size() == TOKENS * 2 - 1);
+
+        // Nested calls that end at one token after about a million expansions
+        std::string nested = "#define H0(x) x\n";
+        for (auto i = 1; i <= DOUBLINGS; i++)
+            nested += std::format("#define H{}(x) H{}(H{}(x))\n", i, i - 1, i - 1);
+        nested += std::format("H{}(1)", DOUBLINGS);
+
+        CHECK(Precompile(nested) == "1");
     }
 
     TEST_CASE("MenuPrecompilerT5: Expands long chains of macros that end", "[t5][menu][precompiler]")
@@ -540,7 +548,11 @@ namespace test::game::t5::menu
     TEST_CASE("MenuPrecompilerT5: Fails on strings that start with an escaped NUL character", "[t5][menu][precompiler]")
     {
         // Only the opening quote would be left, the game accesses the character before the string when it removes the quotes
-        const auto text = GENERATE("\"\\0\"", "#define S \"\\0\"\nx S S S", "#define M(a, b, c, d) a b c d\nM(\"\\0\", \"\\0\", \"\\0\", \"\\0\")");
+        const auto text = GENERATE("\"\\0\"",
+                                   "#define S \"\\0\"\nx S S S",
+                                   "#define S \"\\0\"\nx \"a\" S S",
+                                   "#define M(a, b, c, d) a ## b ## c ## d\nM(\"\\0\", \"\\0\", \"\\0\", \"\\0\")",
+                                   "#define M(a, b, c) a ## b ## c\nM(\"\\0\", \"\\0\", \"x\")");
         CHECK_FALSE(Precompile(text));
     }
 
