@@ -1,6 +1,7 @@
 #include "ObjWriterT6.h"
 
 #include "ClipMap/ClipMapJsonDumperT6.h"
+#include "Ddl/DdlJsonDumperT6.h"
 #include "FontIcon/FontIconDumperT6.h"
 #include "GameWorld/GameWorldJsonDumperT6.h"
 #include "Game/T6/Font/FontDumperT6.h"
@@ -75,7 +76,7 @@ void ObjWriter::RegisterAssetDumpers(AssetDumpingContext& context)
     RegisterAssetDumper(std::make_unique<string_table::DumperT6>());
     RegisterAssetDumper(std::make_unique<leaderboard::JsonDumperT6>());
     // REGISTER_DUMPER(AssetDumperXGlobals, m_xglobals)
-    // REGISTER_DUMPER(AssetDumperDDLRoot, m_ddl)
+    RegisterAssetDumper(std::make_unique<ddl::JsonDumperT6>());
     // REGISTER_DUMPER(AssetDumperGlasses, m_glasses)
     // REGISTER_DUMPER(AssetDumperEmblemSet, m_emblem_set)
     RegisterAssetDumper(std::make_unique<script::DumperT6>());
