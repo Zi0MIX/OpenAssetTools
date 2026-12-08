@@ -232,6 +232,11 @@ T5 menus and localized strings:
 
 - A zone definition entry `menulist,<name>` compiles a `.txt` menu list or a single `.menu` file into a `MenuList` and one
   `menuDef_t` for each menu in it. Rows of the Mod Tools' `menufile` type become `menulist` rows.
+- Menu lists are read like the game reads them: only the files inside of `loadMenu { ... }` blocks are loaded, strings
+  unescape `\"` and `\\`, and text without quotes is one token up to the next whitespace, braces and quotes included
+  (`loadMenu {"ui/a.menu"}` loads nothing). The list ends at its closing `}` (a token starting with `}`), at an empty
+  string and at the end of the file. Text it ignores after that is a warning. A `loadMenu` without `{`, an empty string
+  inside of a block and a block that is not closed make the game stop reading the list and are errors.
 - Comments are removed before anything else is read, like the game does for menu files, included files and menu lists:
   quotes do not protect a comment (`"http://..."` ends at the `//`), a block comment joins the text around it
   on the same line (`1/* */2` is `12`), keeps its newlines and ends with the file it starts in. A NUL character, where the game stops reading, is an error.
