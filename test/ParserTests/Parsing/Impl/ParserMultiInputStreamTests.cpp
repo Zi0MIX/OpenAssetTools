@@ -58,9 +58,10 @@ namespace test::parsing::impl::parser_multi_input_stream
     TEST_CASE("ParserMultiInputStream: Reports a file including itself", "[parsing][parsingstream]")
     {
         MockInclusionCallback callback;
-        std::istringstream root("first\n#include \"UI\\A.menu\"\n");
+        std::istringstream root("first\n#include \"UI\\/A.menu\"\n");
 
         ParserMultiInputStream stream(root, "ui/a.menu", callback);
+        stream.SetRejectRecursiveIncludes(true);
         IncludingStreamProxy proxy(&stream);
 
         REQUIRE(proxy.NextLine().m_line == "first");
@@ -73,7 +74,7 @@ namespace test::parsing::impl::parser_multi_input_stream
         {
             CHECK(e.Position().m_filename.get() == "ui/a.menu");
             CHECK(e.Position().m_line == 2);
-            CHECK_THAT(e.Message(), Catch::Matchers::ContainsSubstring("recursively included (ui/a.menu -> UI\\A.menu)"));
+            CHECK_THAT(e.Message(), Catch::Matchers::ContainsSubstring("recursively included (ui/a.menu -> UI\\/A.menu)"));
         }
     }
 
@@ -85,6 +86,7 @@ namespace test::parsing::impl::parser_multi_input_stream
         std::istringstream root("#include \"ui/b.inc\"\n");
 
         ParserMultiInputStream stream(root, "ui/a.menu", callback);
+        stream.SetRejectRecursiveIncludes(true);
         IncludingStreamProxy proxy(&stream);
 
         try
@@ -98,5 +100,51 @@ namespace test::parsing::impl::parser_multi_input_stream
             CHECK(e.Position().m_line == 3);
             CHECK_THAT(e.Message(), Catch::Matchers::ContainsSubstring("(ui/b.inc -> ui/c.inc -> ui/b.inc)"));
         }
+    }
+
+    TEST_CASE("ParserMultiInputStream: Recursive includes are only rejected when enabled", "[parsing][parsingstream]")
+    {
+        // Without the check, "#pragma once" stops the recursion like before
+        MockInclusionCallback callback;
+        callback.m_files["ui/a.menu"] = "#pragma once\nfirst\n#include \"ui/a.menu\"\nend\n";
+        std::istringstream root(callback.m_files["ui/a.menu"]);
+
+        ParserMultiInputStream stream(root, "ui/a.menu", callback);
+        IncludingStreamProxy proxy(&stream);
+
+        const auto lines = ReadAllLines(proxy);
+        REQUIRE(lines == std::vector<std::string>{"first", "end"});
+    }
+
+    TEST_CASE("ParserMultiInputStream: Text after an include is read after the included file with game precompiler semantics", "[parsing][parsingstream]")
+    {
+        MockInclusionCallback callback;
+        callback.m_files["ui/b.inc"] = "b\n";
+        std::istringstream root("#include \"ui/b.inc\" ; after\nend\n");
+
+        ParserMultiInputStream stream(root, "ui/a.menu", callback);
+        IncludingStreamProxy proxy(&stream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        // The emptied include directive comes first, so the following streams know which file included the others
+        const auto lines = ReadAllLines(proxy);
+        REQUIRE(lines.size() == 4u);
+        CHECK(lines[0].empty());
+        CHECK(lines[1] == "b");
+        CHECK(lines[2].substr(lines[2].find_first_not_of(' ')) == "; after");
+        CHECK(lines[3] == "end");
+    }
+
+    TEST_CASE("ParserMultiInputStream: Pragmas are passed on with game precompiler semantics", "[parsing][parsingstream]")
+    {
+        MockInclusionCallback callback;
+        std::istringstream root("#pragma once\nx\n");
+
+        ParserMultiInputStream stream(root, "ui/a.menu", callback);
+        IncludingStreamProxy proxy(&stream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        const auto lines = ReadAllLines(proxy);
+        REQUIRE(lines == std::vector<std::string>{"#pragma once", "x"});
     }
 } // namespace test::parsing::impl::parser_multi_input_stream

@@ -9,8 +9,9 @@ enum class CommentSyntax : std::uint8_t
     // Like C: a line comment ending with a backslash continues on the next line
     C,
 
-    // Like the script lexer of the games (botlib): text in single quotes is a literal that cannot contain comments,
-    // and a line comment always ends at the end of its line
+    // Like the games' script loader (Com_Compress), which removes comments before the text is tokenized:
+    // quotes do not protect comments, a line comment always ends at the end of its line,
+    // a block comment cannot continue in another file and a NUL character ends the file
     GAME_SCRIPT
 };
 

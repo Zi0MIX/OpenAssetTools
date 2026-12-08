@@ -587,16 +587,30 @@ namespace
         CHECK(plain->fadeCycle == 0);
     }
 
-    TEST_CASE("LoaderMenuListT5: Comments are not removed from single quoted literals", "[t5][menu][assetloader]")
+    TEST_CASE("LoaderMenuListT5: Comments are removed inside of quotes like the game does", "[t5][menu][assetloader]")
     {
+        // The game removes comments before it reads tokens (Com_Compress), so quotes do not protect them
         MenuTestContext test;
         const auto* item = test.LoadSingleItem("type 1\n"
-                                               "text 'a//b' // comment");
+                                               "text \"a/* comment */b\"");
         REQUIRE(item);
         REQUIRE(item->typeData.textDef);
+        CHECK(item->typeData.textDef->text == "ab"s);
 
-        // Like the engine, single quoted literals keep their quotes
-        CHECK(item->typeData.textDef->text == "'a//b'"s);
+        // A line comment inside of a string leaves the string unterminated
+        MenuTestContext unterminated;
+        CHECK_FALSE(unterminated.LoadSingleMenu("menuDef { name \"http://example\" }"));
+    }
+
+    TEST_CASE("LoaderMenuListT5: A block comment ends with its file", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/unclosed.inc", "/* the game ignores the rest of this file\n");
+        test.m_search_path.AddFileData("ui/unclosed.menu",
+                                       "#include \"ui/unclosed.inc\"\n"
+                                       "{ menuDef { name \"after\" } }\n");
+
+        CHECK_FALSE(test.Load("ui/unclosed.menu"));
     }
 
     TEST_CASE("LoaderMenuListT5: Expressions of included files keep the file name like the game", "[t5][menu][assetloader]")
@@ -609,7 +623,7 @@ namespace
                                        "{\n"
                                        "    name \"names\"\n"
                                        "    itemDef { type 1 visible when ( 1 ) }\n"
-                                       "    #include \"ui//inc/item.inc\"\n"
+                                       "    #include \"ui\\\\inc/item.inc\"\n"
                                        "}\n"
                                        "}\n");
 
@@ -811,12 +825,13 @@ namespace
         CHECK(enumDvar->enumDvarName == "test_enum"s);
     }
 
-    TEST_CASE("LoaderMenuListT5: Menu lists end tokens at comments and reference each menu once", "[t5][menu][assetloader]")
+    TEST_CASE("LoaderMenuListT5: Menu lists remove comments before reading tokens and reference each menu once", "[t5][menu][assetloader]")
     {
+        // Like Com_Compress, a block comment does not separate the text around it
         MenuTestContext test;
         test.m_search_path.AddFileData("ui/list.txt",
                                        "{\n"
-                                       "    loadMenu { ui/a.menu/* comment */ ui/dup.menu// comment\n"
+                                       "    loadMenu { ui/a/* joined */.menu ui/dup.menu// comment\n"
                                        "    \"ui/a.menu\" }\n"
                                        "}\n");
         test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
@@ -827,6 +842,27 @@ namespace
         REQUIRE(menuList->Asset()->menuCount == 2);
         CHECK(menuList->Asset()->menus[0]->window.name == "a"s);
         CHECK(menuList->Asset()->menus[1]->window.name == "dup"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: A reused menu file keeps all of its menus for other lists", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/first.txt", "{ loadMenu { \"ui/a.menu\" \"ui/b.menu\" } }");
+        test.m_search_path.AddFileData("ui/second.txt", "{ loadMenu { \"ui/b.menu\" } }");
+        test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"shared\" } }");
+        test.m_search_path.AddFileData("ui/b.menu", "{ menuDef { name \"shared\" } menuDef { name \"extra\" } }");
+
+        const auto* first = test.Load("ui/first.txt");
+        REQUIRE(first);
+        REQUIRE(first->Asset()->menuCount == 2);
+        CHECK(first->Asset()->menus[0]->window.name == "shared"s);
+        CHECK(first->Asset()->menus[1]->window.name == "extra"s);
+
+        const auto* second = test.Load("ui/second.txt");
+        REQUIRE(second);
+        REQUIRE(second->Asset()->menuCount == 2);
+        CHECK(second->Asset()->menus[0]->window.name == "shared"s);
+        CHECK(second->Asset()->menus[1]->window.name == "extra"s);
     }
 
     TEST_CASE("LoaderMenuListT5: Fails on menu lists the game cannot load", "[t5][menu][assetloader]")
@@ -906,6 +942,11 @@ namespace
         test.m_search_path.AddFileData("ui/nul.menu", "{ menuDef { name \"nul\" }"s + '\0' + " menuDef { name \"after\" } }");
 
         CHECK_FALSE(test.Load("ui/nul.menu"));
+
+        // The game stops reading at a NUL character inside of a comment as well
+        MenuTestContext inComment;
+        inComment.m_search_path.AddFileData("ui/nul.menu", "{ menuDef { name \"nul\" } // "s + '\0' + "\n menuDef { name \"after\" } }");
+        CHECK_FALSE(inComment.Load("ui/nul.menu"));
     }
 
     TEST_CASE("LoaderMenuListT5: An include continuing a macro definition of the previous file is part of the macro", "[t5][menu][assetloader]")
@@ -927,5 +968,60 @@ namespace
         REQUIRE(menuList);
         REQUIRE(menuList->Asset()->menuCount == 1);
         CHECK(menuList->Asset()->menus[0]->window.name == "continued"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Text after an include is read after the included file", "[t5][menu][assetloader]")
+    {
+        // Like vanilla and mod menus that end include directives with a semicolon, which the game skips
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/names.inc", "#define MENU_NAME \"included\"\n");
+        test.m_search_path.AddFileData("ui/after.menu",
+                                       "#include \"ui/names.inc\"; menuDef { name MENU_NAME }\n"
+                                       "{ }\n");
+
+        const auto* menuList = test.Load("ui/after.menu");
+        REQUIRE(menuList);
+        REQUIRE(menuList->Asset()->menuCount == 1);
+        CHECK(menuList->Asset()->menus[0]->window.name == "included"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Macro parameters can start on the next line", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        const auto* menu = test.LoadSingleMenu("#define NAME(x) name x\n"
+                                               "menuDef { NAME\n"
+                                               "(\"next_line\") }");
+        REQUIRE(menu);
+        CHECK(menu->window.name == "next_line"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on directives the game fails on", "[t5][menu][assetloader]")
+    {
+        const auto menuText = GENERATE(std::string("menuDef { name \"before\" }\n#error stop\nmenuDef { name \"after\" }"),
+                                       std::string("#define HASH #\nmenuDef { name \"m\" } HASH define X"),
+                                       std::string("#define TOO_MANY(a) name a\nmenuDef { TOO_MANY(\"m\", \"x\") }"));
+
+        MenuTestContext test;
+        CHECK_FALSE(test.LoadSingleMenu(menuText));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Conditional blocks stay open when a file that starts with an include includes again", "[t5][menu][assetloader]")
+    {
+        // Like vanilla ui_mp/custom_game_options.inc, which includes files before and inside of conditional blocks
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/defs.inc", "#define MENU_NAME \"outer\"\n");
+        test.m_search_path.AddFileData("ui/outer.menu",
+                                       "#include \"ui/defs.inc\"\n"
+                                       "{\n"
+                                       "#ifndef NOT_DEFINED\n"
+                                       "    #include \"ui/defs.inc\"\n"
+                                       "#endif\n"
+                                       "menuDef { name MENU_NAME }\n"
+                                       "}\n");
+
+        const auto* menuList = test.Load("ui/outer.menu");
+        REQUIRE(menuList);
+        REQUIRE(menuList->Asset()->menuCount == 1);
+        CHECK(menuList->Asset()->menus[0]->window.name == "outer"s);
     }
 } // namespace

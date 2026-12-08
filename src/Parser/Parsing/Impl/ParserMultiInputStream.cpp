@@ -25,15 +25,22 @@ ParserMultiInputStream::FileInfo::FileInfo(std::istream& stream, std::string fil
 }
 
 ParserMultiInputStream::ParserMultiInputStream(std::unique_ptr<std::istream> stream, std::string fileName, IInclusionCallback& includeCallback)
-    : m_include_callback(includeCallback)
+    : m_include_callback(includeCallback),
+      m_reject_recursive_includes(false)
 {
     m_files.emplace_back(std::move(stream), std::move(fileName));
 }
 
 ParserMultiInputStream::ParserMultiInputStream(std::istream& stream, std::string fileName, IInclusionCallback& includeCallback)
-    : m_include_callback(includeCallback)
+    : m_include_callback(includeCallback),
+      m_reject_recursive_includes(false)
 {
     m_files.emplace_back(stream, std::move(fileName));
+}
+
+void ParserMultiInputStream::SetRejectRecursiveIncludes(const bool value)
+{
+    m_reject_recursive_includes = value;
 }
 
 ParserLine ParserMultiInputStream::NextLine()
@@ -90,11 +97,21 @@ ParserLine ParserMultiInputStream::NextLine()
 
 namespace
 {
-    std::string NormalizeIncludePath(std::string path)
+    // Like the games' PC_ConvertPath: both slashes separate directories and repeated separators count as one
+    std::string NormalizeIncludePath(const std::string& path)
     {
-        std::ranges::replace(path, '\\', '/');
-        utils::MakeStringLowerCase(path);
-        return path;
+        std::string normalized;
+        normalized.reserve(path.size());
+        for (const auto c : path)
+        {
+            const auto isSeparator = c == '/' || c == '\\';
+            if (isSeparator && !normalized.empty() && normalized.back() == '/')
+                continue;
+            normalized += isSeparator ? '/' : c;
+        }
+
+        utils::MakeStringLowerCase(normalized);
+        return normalized;
     }
 } // namespace
 
@@ -107,7 +124,7 @@ bool ParserMultiInputStream::IncludeFile(const std::string& filename)
                                                 {
                                                     return NormalizeIncludePath(*fileInfo.m_file_path) == normalizedFilename;
                                                 });
-    if (recursion != m_files.end())
+    if (m_reject_recursive_includes && recursion != m_files.end())
     {
         std::ostringstream chain;
         for (auto it = recursion; it != m_files.end(); ++it)

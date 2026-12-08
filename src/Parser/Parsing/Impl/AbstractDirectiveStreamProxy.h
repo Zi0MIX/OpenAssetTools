@@ -12,6 +12,9 @@ protected:
 
     static TokenPos CreatePos(const ParserLine& line, size_t position);
 
+    // The games run a directive wherever it appears on a line, after the text before it. That is not supported.
+    static void RejectTextBeforeDirective(const ParserLine& line, size_t directiveStartPosition);
+
     static bool SkipWhitespace(const ParserLine& line, size_t& position);
     static bool ExtractInteger(const ParserLine& line, size_t& position, int& value);
     static bool ExtractIdentifier(const ParserLine& line, size_t& position);
@@ -20,5 +23,9 @@ protected:
     static bool MatchString(const ParserLine& line, size_t& position, const char* str, size_t len);
     static bool MatchNextString(const ParserLine& line, size_t& position, const char* str, size_t len);
 
-    static bool FindDirective(const ParserLine& line, size_t& directiveStartPosition, size_t& directiveEndPos);
+    /**
+     * rief Finds the "#" of a directive outside of strings.
+     * \param singleQuoteLiterals Whether text in single quotes is a literal like a string, as in the precompiler of the games.
+     */
+    static bool FindDirective(const ParserLine& line, size_t& directiveStartPosition, size_t& directiveEndPos, bool singleQuoteLiterals = false);
 };

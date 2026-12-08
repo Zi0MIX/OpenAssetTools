@@ -3,6 +3,7 @@
 #include "AbstractDirectiveStreamProxy.h"
 #include "Parsing/IParserLineStream.h"
 #include "Parsing/Simple/Expression/ISimpleExpression.h"
+#include "Parsing/TokenPos.h"
 
 #include <cstddef>
 #include <map>
@@ -32,11 +33,17 @@ public:
         Define();
         Define(std::string name, std::string value);
         Define(std::string name, std::string value, bool parameterized);
-        void IdentifyParameters(const std::vector<std::string>& parameterNames, bool skipQuotedText = false);
+        /**
+         * \param parameterNames The names of the parameters of the macro.
+         * \param gamePrecompilerSemantics Whether to read tokens like the games' precompiler: quoted text is not searched for parameters
+         * and numbers end like the games read them.
+         */
+        void IdentifyParameters(const std::vector<std::string>& parameterNames, bool gamePrecompilerSemantics = false);
 
         std::string m_name;
         std::string m_value;
         std::vector<DefineParameterPosition> m_parameter_positions;
+        unsigned m_parameter_count;
         bool m_parameterized;
         bool m_contains_token_pasting_operators;
 
@@ -90,6 +97,12 @@ public:
      */
     [[nodiscard]] bool IsInDefine() const;
 
+    /**
+     * \brief Whether the next line continues the usage of a function-like macro: its parameters or, with game precompiler semantics,
+     * the opening parenthesis of its parameters. Its directives are part of the parameters.
+     */
+    [[nodiscard]] bool IsInMacroUsage() const;
+
     [[nodiscard]] std::unique_ptr<ISimpleExpression> ParseExpression(std::shared_ptr<std::string> fileName, int lineNumber, std::string expressionString);
 
     ParserLine NextLine() override;
@@ -119,6 +132,12 @@ private:
     [[nodiscard]] bool MatchElseDirective(const ParserLine& line, size_t directiveStartPosition, size_t directiveEndPosition);
     [[nodiscard]] bool MatchEndifDirective(const ParserLine& line, size_t directiveStartPosition, size_t directiveEndPosition);
     [[nodiscard]] bool MatchDirectives(const ParserLine& line);
+    [[nodiscard]] bool MatchGamePrecompilerDirective(const ParserLine& line, size_t directiveStartPosition, size_t directiveEndPosition) const;
+
+    void PushBlock(BlockMode mode);
+    void PopBlock();
+    void TrackFileOfLine(const ParserLine& line);
+    void CheckParameterCount(const ParserLine& line, unsigned linePos, const Define* macro, const std::vector<std::string>& parameters) const;
 
     [[nodiscard]] bool IsStringQuote(char c) const;
     bool ExtractParametersFromMacroUsage(
@@ -130,12 +149,12 @@ private:
 
     bool FindNextMacro(const std::string& input, unsigned& inputPos, unsigned& defineStart, const DefinesStreamProxy::Define*& define) const;
 
-    static void ProcessTokenPastingOperators(const ParserLine& line, const unsigned& linePos, std::string& input);
+    static void ProcessTokenPastingOperators(const ParserLine& line, const unsigned& linePos, std::string& input, bool gamePrecompilerSemantics);
     static void InsertMacroParameters(std::ostringstream& out,
                                       const DefinesStreamProxy::Define* macro,
                                       const std::vector<std::string>& parameterValues,
                                       const std::vector<std::string>& expandedParameterValues,
-                                      bool stringizeWithoutWhitespace);
+                                      bool gamePrecompilerSemantics);
     void ExpandMacro(ParserLine& line,
                      unsigned& linePos,
                      std::ostringstream& out,
@@ -146,6 +165,8 @@ private:
     void ContinueMacroParameters(
         const ParserLine& line, const unsigned& linePos, MacroParameterState& state, const std::string& input, unsigned& inputPos) const;
     void ContinueMultiLineMacro(ParserLine& line);
+    void CompleteMultiLineMacro(ParserLine& line, unsigned pos);
+    void ContinueWaitingForMacroParameters(ParserLine& line);
 
     void ProcessNestedMacros(ParserLine& line, unsigned& linePos, std::vector<const Define*>& callstack, std::string& input);
     void ProcessMacrosSingleLine(ParserLine& line);
@@ -157,6 +178,9 @@ private:
     bool m_game_precompiler_semantics;
     std::map<std::string, Define> m_defines;
     std::stack<BlockMode> m_modes;
+    // With game precompiler semantics: the depth of the file of each conditional block in the stack of included files
+    std::stack<size_t> m_mode_file_depths;
+    std::vector<std::string> m_file_stack;
     unsigned m_ignore_depth;
 
     bool m_in_define;
@@ -168,4 +192,6 @@ private:
 
     const Define* m_current_macro;
     MacroParameterState m_multi_line_macro_parameters;
+    bool m_waiting_for_macro_parameters;
+    TokenPos m_waiting_macro_pos;
 };

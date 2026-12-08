@@ -21,6 +21,12 @@ public:
     ParserMultiInputStream(std::unique_ptr<std::istream> stream, std::string fileName, IInclusionCallback& includeCallback);
     ParserMultiInputStream(std::istream& stream, std::string fileName, IInclusionCallback& includeCallback);
 
+    /**
+     * \brief Makes including a file that is already being read an error, like in the precompiler of the games.
+     * Without it, a recursive include is only stopped by "#pragma once".
+     */
+    void SetRejectRecursiveIncludes(bool value);
+
     ParserLine NextLine() override;
     bool IncludeFile(const std::string& filename) override;
     void PopCurrentFile() override;
@@ -43,4 +49,5 @@ private:
 
     IInclusionCallback& m_include_callback;
     std::deque<FileInfo> m_files;
+    bool m_reject_recursive_includes;
 };
