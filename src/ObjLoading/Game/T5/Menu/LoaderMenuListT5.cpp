@@ -1,21 +1,18 @@
 #include "LoaderMenuListT5.h"
 
-#include "Asset/IZoneAssetCreationState.h"
-#include "MenuParserT5.h"
-#include "Parsing/Impl/CommentRemovingStreamProxy.h"
-#include "Parsing/Impl/DefinesStreamProxy.h"
-#include "Parsing/Impl/IncludingStreamProxy.h"
-#include "Parsing/Impl/ParserMultiInputStream.h"
-#include "SearchPath/SearchPathMultiInputStream.h"
+#include "Game/T5/Menu/MenuConversionZoneStateT5.h"
+#include "Game/T5/Menu/MenuParserT5.h"
+#include "Game/T5/Menu/MenuPrecompilerT5.h"
+#include "Game/T5/Menu/MenuScriptT5.h"
 #include "Utils/Logging/Log.h"
 #include "Utils/StringUtils.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <optional>
-#include <sstream>
-#include <unordered_map>
+#include <string>
 #include <vector>
 
 using namespace T5;
@@ -26,41 +23,10 @@ namespace
     constexpr auto MAX_MENU_LIST_FILE_SIZE = 0x8000uz;
     constexpr auto MAX_MENUS_PER_LIST = 512uz;
 
-    struct LoadedMenuFile
-    {
-        std::vector<XAssetInfo<menuDef_t>*> m_menus;
-
-        // The number of menus the game parses from the file, including menus with the names of earlier ones
-        size_t m_parsed_menu_count;
-
-        // The global asset values the menus of the file started with
-        menu::t5::MenuGlobalAssetValues m_global_values_before;
-
-        // The global asset values the file sets for the menu files that follow it
-        menu::t5::MenuGlobalAssetOverrides m_global_overrides;
-    };
-
-    class MenuZoneStateT5 final : public IZoneAssetCreationState
-    {
-    public:
-        // Every menu file that was already loaded for this zone, by normalized file name
-        std::unordered_map<std::string, LoadedMenuFile> m_loaded_files;
-
-        // All menus of this zone by lower case name
-        std::unordered_map<std::string, XAssetInfo<menuDef_t>*> m_menus_by_name;
-
-        menu::t5::MenuLoadState m_load_state;
-    };
-
     std::string NormalizeFileName(std::string fileName)
     {
         utils::MakeStringLowerCase(fileName);
-        for (auto& c : fileName)
-        {
-            if (c == '\\')
-                c = '/';
-        }
-
+        std::ranges::replace(fileName, '\\', '/');
         return fileName;
     }
 
@@ -69,73 +35,19 @@ namespace
         return fileName.size() >= 4 && utils::StringEqualsIgnoreCase(std::string_view(fileName).substr(fileName.size() - 4), ".txt");
     }
 
-    // Preprocesses a menu file like the engine's precompiler: comments, includes and defines
-    class MenuFileStream final : public SearchPathMultiInputStream
+    std::string ReadAll(std::istream& stream)
     {
-    public:
-        MenuFileStream(std::istream& stream, const std::string& fileName, ISearchPath& searchPath)
-            : SearchPathMultiInputStream(searchPath)
-        {
-            auto input = std::make_unique<ParserMultiInputStream>(stream, fileName, *this);
-            input->SetRejectRecursiveIncludes(true);
-            m_streams.emplace_back(std::move(input));
-            m_streams.emplace_back(std::make_unique<CommentRemovingStreamProxy>(m_streams.back().get(), CommentSyntax::GAME_SCRIPT));
-            auto including = std::make_unique<IncludingStreamProxy>(m_streams.back().get());
-            including->SetGamePrecompilerSemantics(true);
-            auto* includingPtr = including.get();
-            m_streams.emplace_back(std::move(including));
-
-            auto defines = std::make_unique<DefinesStreamProxy>(m_streams.back().get());
-            defines->SetGamePrecompilerSemantics(true);
-            defines->AddDefine(DefinesStreamProxy::Define("PC", "1"));
-
-            // Includes in inactive conditional blocks (like "#ifndef PC") must not be resolved.
-            // Neither are includes on a line that continues a macro definition or the parameters of a macro: the game reads the line as part of them,
-            // which happens when the last line of an included file ends with "\\" and the next line of the including file is an include.
-            // The conditional blocks of an included file end with it, so a line of the including file may make the blocks active again.
-            auto* definesPtr = defines.get();
-            includingPtr->SetConditionalBlockState(
-                [definesPtr](const ParserLine& line)
-                {
-                    definesPtr->PrepareForLine(line);
-                    return definesPtr->IsInActiveBlock() && !definesPtr->IsInDefine() && !definesPtr->IsInMacroUsage();
-                });
-            m_streams.emplace_back(std::move(defines));
-        }
-
-        [[nodiscard]] IParserLineStream& Get() const
-        {
-            return *m_streams.back();
-        }
-
-        std::unique_ptr<std::istream> OpenIncludedFile(const std::string& filename, const std::string& sourceFile) override
-        {
-            // Like the game's PC_ConvertPath, both slashes separate directories and repeated separators count as one
-            std::string path;
-            path.reserve(filename.size());
-            for (const auto c : filename)
-            {
-                const auto isSeparator = c == '/' || c == '\\';
-                if (isSeparator && !path.empty() && path.back() == '/')
-                    continue;
-                path += isSeparator ? '/' : c;
-            }
-
-            return SearchPathMultiInputStream::OpenIncludedFile(path, sourceFile);
-        }
-
-    private:
-        std::vector<std::unique_ptr<IParserLineStream>> m_streams;
-    };
+        return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    }
 
     /**
-     * \brief Reads the menu files a menu list (.txt) loads, like the engine does:
+     * \brief Reads the menu files a menu list (.txt) loads, like the game does (UI_LoadMenus_LoadObj):
      * all strings inside of "loadMenu { ... }" blocks are menu files, everything else is ignored.
-     * The engine silently stops reading at a malformed block, which is reported as an error here.
+     * The game silently stops reading at a malformed block, which is reported as an error here.
      */
     std::optional<std::vector<std::string>> ReadMenuListFile(std::istream& stream, const std::string& fileName)
     {
-        const std::string rawText((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+        const auto rawText = ReadAll(stream);
         if (rawText.size() >= MAX_MENU_LIST_FILE_SIZE)
         {
             con::error("{}: menu list files must be smaller than {} bytes, the game cannot load this one ({} bytes)",
@@ -145,48 +57,19 @@ namespace
             return std::nullopt;
         }
 
-        // Like the game's Com_Compress, comments are removed before the tokens are read: quotes do not protect them
-        // and a block comment does not separate the text around it
         if (rawText.find('\0') != std::string::npos)
         {
             con::error("{}: unexpected NUL character, the game stops reading the file there", fileName);
             return std::nullopt;
         }
 
-        // An unclosed block comment hides the rest of the file. That is only an error when the game needs something from there.
-        std::string text;
-        text.reserve(rawText.size());
+        // Like the game's Com_Compress, comments are removed before the tokens are read.
+        // An unclosed block comment hides the rest of the file, which is only an error when the game needs something from there.
         auto unclosedBlockComment = false;
-        for (auto pos = 0uz; pos < rawText.size();)
-        {
-            if (rawText[pos] == '/' && pos + 1 < rawText.size() && rawText[pos + 1] == '/')
-            {
-                pos = std::min(rawText.find('\n', pos), rawText.size());
-                continue;
-            }
-
-            if (rawText[pos] == '/' && pos + 1 < rawText.size() && rawText[pos + 1] == '*')
-            {
-                const auto commentEnd = rawText.find("*/", pos + 2);
-                if (commentEnd == std::string::npos)
-                {
-                    unclosedBlockComment = true;
-                    break;
-                }
-
-                // Com_Compress keeps the newlines of a block comment, so the text around it is only joined on the same line
-                text.append(static_cast<size_t>(std::count(
-                                rawText.begin() + static_cast<std::ptrdiff_t>(pos), rawText.begin() + static_cast<std::ptrdiff_t>(commentEnd), '\n')),
-                            '\n');
-                pos = commentEnd + 2;
-                continue;
-            }
-
-            text += rawText[pos++];
-        }
+        const auto text = menu::t5::RemoveComments(rawText, unclosedBlockComment);
 
         // Tokens are read one at a time like the game's Com_Parse, which never reads past the closing "}" of the list
-        enum class TokenResult : uint8_t
+        enum class TokenResult : std::uint8_t
         {
             TOKEN,
             END,
@@ -310,10 +193,10 @@ namespace
             if (!file.IsOpen())
                 return AssetCreationResult::NoAction();
 
-            auto& zoneState = context.GetZoneAssetCreationState<MenuZoneStateT5>();
+            auto& conversionState = context.GetZoneAssetCreationState<MenuConversionZoneState>();
 
             // Global asset values only apply to the menu list that sets them
-            zoneState.m_load_state.m_global_values = {};
+            conversionState.m_load_state.m_global_values = {};
 
             AssetRegistration<AssetMenuList> registration(assetName);
             std::vector<XAssetInfo<menuDef_t>*> menus;
@@ -325,13 +208,14 @@ namespace
                 if (!menuFiles)
                     return AssetCreationResult::Failure();
 
+                con::info("Successfully read menu file \"{}\" ({} loads, 0 menus, 0 items)", assetName, menuFiles->size());
                 for (const auto& menuFile : *menuFiles)
                 {
-                    if (!LoadMenuFile(menuFile, nullptr, context, zoneState, menus, parsedMenuCount))
+                    if (!LoadMenuFile(menuFile, nullptr, context, conversionState, menus, parsedMenuCount))
                         return AssetCreationResult::Failure();
                 }
             }
-            else if (!LoadMenuFile(assetName, file.m_stream.get(), context, zoneState, menus, parsedMenuCount))
+            else if (!LoadMenuFile(assetName, file.m_stream.get(), context, conversionState, menus, parsedMenuCount))
                 return AssetCreationResult::Failure();
 
             // The game adds every menu it parses to the list, even one with the name of an earlier menu (Menu_New)
@@ -341,63 +225,52 @@ namespace
                 return AssetCreationResult::Failure();
             }
 
-            auto* menuList = m_memory.Alloc<MenuList>();
-            menuList->name = m_memory.Dup(assetName.c_str());
-            menuList->menuCount = static_cast<int>(menus.size());
-            if (!menus.empty())
-            {
-                menuList->menus = m_memory.Alloc<menuDef_t*>(menus.size());
-                for (auto i = 0uz; i < menus.size(); i++)
-                {
-                    menuList->menus[i] = menus[i]->Asset();
-                    registration.AddDependency(menus[i]);
-                }
-            }
+            auto* menuListAsset = m_memory.Alloc<MenuList>();
+            menuListAsset->name = m_memory.Dup(assetName.c_str());
+            registration.SetAsset(menuListAsset);
 
-            registration.SetAsset(menuList);
+            CreateMenuListAsset(*menuListAsset, menus, registration);
+
             return AssetCreationResult::Success(context.AddAsset(std::move(registration)));
         }
 
     private:
-        bool LoadMenuFile(const std::string& fileName,
+        bool LoadMenuFile(const std::string& menuFilePath,
                           std::istream* openStream,
                           AssetCreationContext& context,
-                          MenuZoneStateT5& zoneState,
+                          MenuConversionZoneState& conversionState,
                           std::vector<XAssetInfo<menuDef_t>*>& menus,
                           size_t& parsedMenuCount) const
         {
-            const auto normalizedFileName = NormalizeFileName(fileName);
-            auto& loadState = zoneState.m_load_state;
-            if (const auto existing = zoneState.m_loaded_files.find(normalizedFileName); existing != zoneState.m_loaded_files.end())
+            auto& loadState = conversionState.m_load_state;
+            const auto normalizedFileName = NormalizeFileName(menuFilePath);
+            if (const auto alreadyLoadedMenuFile = conversionState.m_menus_by_filename.find(normalizedFileName);
+                alreadyLoadedMenuFile != conversionState.m_menus_by_filename.end())
             {
-                const auto& loadedFile = existing->second;
-                con::debug("Already loaded menu file \"{}\", reusing its menus", fileName);
+                const auto& loadedFile = alreadyLoadedMenuFile->second;
+                con::debug("Already loaded \"{}\", skipping", menuFilePath);
 
-                // The engine would parse the file again, so its menus would start with the current global asset values.
+                // The game would parse the file again, so its menus would start with the current global asset values.
                 // Menu names are unique, so the menus cannot be compiled again. Only fade values differ, which is common in mods.
                 if (!loadedFile.m_menus.empty() && loadedFile.m_global_values_before != loadState.m_global_values)
                 {
-                    con::debug("Menu file \"{}\" is loaded again after different assetGlobalDef values, its menus keep the values of the first load", fileName);
+                    con::debug("Menu file \"{}\" is loaded again after different assetGlobalDef values, its menus keep the values of the first load",
+                               menuFilePath);
                 }
 
                 loadedFile.m_global_overrides.ApplyTo(loadState.m_global_values);
                 parsedMenuCount += loadedFile.m_parsed_menu_count;
-                for (auto* menu : loadedFile.m_menus)
-                {
-                    // A list references each menu only once
-                    if (std::ranges::find(menus, menu) == menus.end())
-                        menus.emplace_back(menu);
-                }
+                AddMenus(menus, loadedFile.m_menus);
                 return true;
             }
 
             SearchPathOpenFile file;
             if (!openStream)
             {
-                file = m_search_path.Open(fileName);
+                file = m_search_path.Open(menuFilePath);
                 if (!file.IsOpen())
                 {
-                    con::error("Could not open menu file \"{}\"", fileName);
+                    con::error("Could not open menu file \"{}\"", menuFilePath);
                     return false;
                 }
 
@@ -407,32 +280,65 @@ namespace
             const auto globalValuesBefore = loadState.m_global_values;
             loadState.m_file_overrides = {};
 
-            MenuFileStream stream(*openStream, fileName, m_search_path);
-            menu::t5::MenuParser parser(m_memory, context, loadState);
-
             std::vector<menu::t5::ParsedMenu> parsedMenus;
-            if (!parser.ParseMenuFile(stream.Get(), fileName, parsedMenus))
+            if (!ParseMenuFile(*openStream, menuFilePath, context, loadState, parsedMenus))
             {
-                con::error("Failed to read menu file \"{}\"", fileName);
+                con::error("Could not read menu file \"{}\"", menuFilePath);
                 return false;
             }
 
-            std::vector<XAssetInfo<menuDef_t>*> menusOfFile;
-            auto itemCount = 0;
+            std::vector<XAssetInfo<menuDef_t>*> allMenusOfFile;
+            if (!ProcessParsedResults(menuFilePath, context, parsedMenus, conversionState, allMenusOfFile))
+                return false;
+
+            AddMenus(menus, allMenusOfFile);
+            parsedMenuCount += parsedMenus.size();
+
+            // Register this file with all of its menus, other lists that load it reuse them
+            conversionState.AddLoadedFile(normalizedFileName,
+                                          LoadedMenuFile{
+                                              .m_menus = std::move(allMenusOfFile),
+                                              .m_parsed_menu_count = parsedMenus.size(),
+                                              .m_global_values_before = globalValuesBefore,
+                                              .m_global_overrides = loadState.m_file_overrides,
+                                          });
+            return true;
+        }
+
+        static void AddMenus(std::vector<XAssetInfo<menuDef_t>*>& menus, const std::vector<XAssetInfo<menuDef_t>*>& menusToAdd)
+        {
+            // A list references each menu only once
+            for (auto* menu : menusToAdd)
+            {
+                if (std::ranges::find(menus, menu) == menus.end())
+                    menus.emplace_back(menu);
+            }
+        }
+
+        static bool ProcessParsedResults(const std::string& fileName,
+                                         AssetCreationContext& context,
+                                         std::vector<menu::t5::ParsedMenu>& parsedMenus,
+                                         MenuConversionZoneState& conversionState,
+                                         std::vector<XAssetInfo<menuDef_t>*>& allMenusOfFile)
+        {
+            auto totalItemCount = 0;
+            for (const auto& parsedMenu : parsedMenus)
+                totalItemCount += parsedMenu.m_menu->itemCount;
+
+            con::info("Successfully read menu file \"{}\" (0 loads, {} menus, {} items)", fileName, parsedMenus.size(), totalItemCount);
+
             for (auto& parsedMenu : parsedMenus)
             {
                 auto* menu = parsedMenu.m_menu;
-                itemCount += menu->itemCount;
-
                 std::string menuName(menu->window.name);
                 utils::MakeStringLowerCase(menuName);
 
-                if (const auto existingMenu = zoneState.m_menus_by_name.find(menuName); existingMenu != zoneState.m_menus_by_name.end())
+                // The game keeps the first menu of a name. The file still references it.
+                if (const auto existingMenu = conversionState.m_menus_by_name.find(menuName); existingMenu != conversionState.m_menus_by_name.end())
                 {
                     con::warn("Menu \"{}\" of \"{}\" was already defined, using the first definition", menuName, fileName);
-
-                    if (std::ranges::find(menusOfFile, existingMenu->second) == menusOfFile.end())
-                        menusOfFile.emplace_back(existingMenu->second);
+                    if (std::ranges::find(allMenusOfFile, existingMenu->second) == allMenusOfFile.end())
+                        allMenusOfFile.emplace_back(existingMenu->second);
                     continue;
                 }
 
@@ -440,31 +346,57 @@ namespace
                 for (auto* dependency : parsedMenu.m_dependencies)
                     menuRegistration.AddDependency(dependency);
 
-                auto* menuInfo = context.AddAsset(std::move(menuRegistration));
-                if (!menuInfo)
+                auto* menuAssetInfo = context.AddAsset(std::move(menuRegistration));
+                if (!menuAssetInfo)
                     return false;
 
-                zoneState.m_menus_by_name.emplace(std::move(menuName), menuInfo);
-                menusOfFile.emplace_back(menuInfo);
+                conversionState.m_menus_by_name.emplace(std::move(menuName), menuAssetInfo);
+                allMenusOfFile.emplace_back(menuAssetInfo);
             }
 
-            con::info("Successfully read menu file \"{}\" ({} menus, {} items)", fileName, parsedMenus.size(), itemCount);
-
-            // A list references each menu only once, but the file keeps all of its menus for other lists that load it
-            for (auto* menu : menusOfFile)
-            {
-                if (std::ranges::find(menus, menu) == menus.end())
-                    menus.emplace_back(menu);
-            }
-            parsedMenuCount += parsedMenus.size();
-            zoneState.m_loaded_files.emplace(normalizedFileName,
-                                             LoadedMenuFile{
-                                                 .m_menus = std::move(menusOfFile),
-                                                 .m_parsed_menu_count = parsedMenus.size(),
-                                                 .m_global_values_before = globalValuesBefore,
-                                                 .m_global_overrides = loadState.m_file_overrides,
-                                             });
             return true;
+        }
+
+        void CreateMenuListAsset(MenuList& menuList, const std::vector<XAssetInfo<menuDef_t>*>& menus, AssetRegistration<AssetMenuList>& registration) const
+        {
+            menuList.menuCount = static_cast<int>(menus.size());
+
+            if (menuList.menuCount > 0)
+            {
+                menuList.menus = m_memory.Alloc<menuDef_t*>(menus.size());
+                for (auto i = 0uz; i < menus.size(); i++)
+                {
+                    menuList.menus[i] = menus[i]->Asset();
+                    registration.AddDependency(menus[i]);
+                }
+            }
+            else
+                menuList.menus = nullptr;
+        }
+
+        bool ParseMenuFile(std::istream& stream,
+                           const std::string& menuFileName,
+                           AssetCreationContext& context,
+                           menu::t5::MenuLoadState& loadState,
+                           std::vector<menu::t5::ParsedMenu>& parsedMenus) const
+        {
+            // Included files are looked up from the root of the search path like the game's file system does
+            menu::t5::MenuPrecompiler precompiler(menuFileName,
+                                                  ReadAll(stream),
+                                                  [this](const std::string& path) -> std::optional<std::string>
+                                                  {
+                                                      const auto includedFile = m_search_path.Open(path);
+                                                      if (!includedFile.IsOpen())
+                                                          return std::nullopt;
+
+                                                      return ReadAll(*includedFile.m_stream);
+                                                  });
+
+            // The game defines "PC" without a value for menus (UI_ParseMenuInternal)
+            precompiler.AddDefine("PC");
+
+            menu::t5::MenuParser parser(m_memory, context, loadState);
+            return parser.ParseMenuFile(precompiler, parsedMenus);
         }
 
         MemoryManager& m_memory;

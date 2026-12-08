@@ -2,7 +2,7 @@
 
 #include "Asset/AssetCreationContext.h"
 #include "Game/T5/T5.h"
-#include "Parsing/IParserLineStream.h"
+#include "MenuPrecompilerT5.h"
 #include "Utils/MemoryManager.h"
 
 #include <array>
@@ -87,13 +87,12 @@ namespace menu::t5
         MenuParser(MemoryManager& memory, AssetCreationContext& context, MenuLoadState& loadState);
 
         /**
-         * \brief Parses all menus of a preprocessed menu file.
-         * \param stream The preprocessed menu file.
-         * \param fileName The name of the menu file. Expressions of included files are told apart by it.
+         * \brief Parses all menus of a menu file.
+         * \param precompiler The precompiler that reads the menu file.
          * \param menus Receives the parsed menus.
          * \return \c true when the whole file was parsed without errors.
          */
-        bool ParseMenuFile(IParserLineStream& stream, const std::string& fileName, std::vector<ParsedMenu>& menus);
+        bool ParseMenuFile(MenuPrecompiler& precompiler, std::vector<ParsedMenu>& menus);
 
     private:
         MemoryManager& m_memory;
