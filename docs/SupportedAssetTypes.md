@@ -213,8 +213,8 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | GfxWorld             | ❌              | ❌              |                                                                              |
 | GfxLightDef          | ✅              | ✅              |                                                                              |
 | Font_s               | ✅              | ✅              |                                                                              |
-| MenuList             | ❌              | ❌              |                                                                              |
-| menuDef_t            | ❌              | ❌              |                                                                              |
+| MenuList             | ❌              | ✅              | Menu files and `.txt` menu lists are compiled like the original linker.      |
+| menuDef_t            | ❌              | ✅              | See menulist.                                                                |
 | LocalizeEntry        | ✅              | ✅              |                                                                              |
 | WeaponVariantDef     | ✅              | ✅              |                                                                              |
 | SndDriverGlobals     | ❌              | ❌              |                                                                              |
