@@ -1343,6 +1343,44 @@ namespace test::parsing::impl::defines_stream_proxy
         REQUIRE(proxy.Eof());
     }
 
+    TEST_CASE("DefinesStreamProxy: Macro arguments are expanded before substitution", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "#define PICK(a, b, c) ((a > b) ? c : 0)",
+            "#define PICK_1(i) PICK(i, 1, 10)",
+            "#define PICK_2(i) PICK(i, 2, PICK_1(i))",
+            "PICK_2(x)",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+
+        ExpectLine(&proxy, 1, "");
+        ExpectLine(&proxy, 2, "");
+        ExpectLine(&proxy, 3, "");
+        ExpectLine(&proxy, 4, "((x > 2) ? ((x > 1) ? 10 : 0) : 0)");
+
+        REQUIRE(proxy.Eof());
+    }
+
+    TEST_CASE("DefinesStreamProxy: Stringized macro arguments are not expanded", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "#define VALUE 5",
+            "#define STR(a) #a a",
+            "STR(VALUE)",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+
+        ExpectLine(&proxy, 1, "");
+        ExpectLine(&proxy, 2, "");
+        ExpectLine(&proxy, 3, "\"VALUE\" 5");
+
+        REQUIRE(proxy.Eof());
+    }
+
     TEST_CASE("DefinesStreamProxy: Only macros with args parse parenthesis", "[parsing][parsingstream]")
     {
         const std::vector<std::string> lines{

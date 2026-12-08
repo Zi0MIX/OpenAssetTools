@@ -3,6 +3,7 @@
 #include "AbstractDirectiveStreamProxy.h"
 #include "Parsing/IParserLineStream.h"
 
+#include <functional>
 #include <set>
 
 class IncludingStreamProxy final : public AbstractDirectiveStreamProxy
@@ -14,6 +15,7 @@ class IncludingStreamProxy final : public AbstractDirectiveStreamProxy
 
     IParserLineStream* const m_stream;
     std::set<std::string> m_included_files;
+    std::function<bool()> m_is_in_active_block;
 
     [[nodiscard]] static bool
         ExtractIncludeFilename(const ParserLine& line, size_t includeDirectivePosition, size_t& filenameStartPosition, size_t& filenameEndPosition);
@@ -23,6 +25,14 @@ class IncludingStreamProxy final : public AbstractDirectiveStreamProxy
 
 public:
     explicit IncludingStreamProxy(IParserLineStream* stream);
+
+    /**
+     * \brief Makes directives only apply in active conditional blocks, like an include inside of a false #ifdef.
+     * Conditional blocks are evaluated by a later proxy (usually \c DefinesStreamProxy) that asks this proxy for lines one by one,
+     * so its state always matches the line that is read next.
+     * \param isInActiveBlock Returns whether the next line is in an active conditional block
+     */
+    void SetConditionalBlockState(std::function<bool()> isInActiveBlock);
 
     ParserLine NextLine() override;
     bool IncludeFile(const std::string& filename) override;
