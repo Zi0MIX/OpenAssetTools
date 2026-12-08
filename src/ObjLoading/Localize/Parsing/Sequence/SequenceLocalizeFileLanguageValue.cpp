@@ -11,7 +11,8 @@ SequenceLocalizeFileLanguageValue::SequenceLocalizeFileLanguageValue()
     const SimpleMatcherFactory create(this);
 
     AddMatchers({
-        create.KeywordPrefix("LANG_").Capture(CAPTURE_LANGUAGE_NAME),
+        // StringEd takes the keyword without case, the prefix is checked when the line matched
+        create.Identifier().Capture(CAPTURE_LANGUAGE_NAME),
         create.String().Capture(CAPTURE_ENTRY_VALUE),
         create.Type(SimpleParserValueType::NEW_LINE),
     });
@@ -22,9 +23,12 @@ void SequenceLocalizeFileLanguageValue::ProcessMatch(LocalizeFileParserState* st
     const auto& langToken = result.NextCapture(CAPTURE_LANGUAGE_NAME);
     const auto& valueToken = result.NextCapture(CAPTURE_ENTRY_VALUE);
 
-    // StringEd compares language names without case
-    auto langName = langToken.IdentifierValue().substr(std::char_traits<char>::length("LANG_"));
+    // StringEd compares the keyword and the language name without case
+    auto langName = langToken.IdentifierValue();
     utils::MakeStringUpperCase(langName);
+    if (!langName.starts_with("LANG_"))
+        throw ParsingException(langToken.GetPos(), std::format("Could not parse expression: {}", langToken.IdentifierValue()));
+    langName = langName.substr(std::char_traits<char>::length("LANG_"));
 
     const auto& currentReference = state->m_current_reference;
     if (currentReference.empty())

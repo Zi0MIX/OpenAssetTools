@@ -13,11 +13,12 @@ SequenceLocalizeFileNotes::SequenceLocalizeFileNotes()
             create.Keyword("NOTES"),
             create.Keyword("FLAGS"),
         }),
+        // The localize lexer reads no numbers, digits and punctuation are characters
         create.OptionalLoop(create.Or({
             create.String(),
             create.Identifier(),
-            create.Integer(),
-            create.FloatingPoint(),
+            create.Type(SimpleParserValueType::CHARACTER),
+            create.Type(SimpleParserValueType::MULTI_CHARACTER),
         })),
         create.Type(SimpleParserValueType::NEW_LINE),
     });

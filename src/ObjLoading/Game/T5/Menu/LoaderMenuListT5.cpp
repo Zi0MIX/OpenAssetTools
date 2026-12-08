@@ -247,7 +247,12 @@ namespace
 
         AssetCreationResult CreateAsset(const std::string& assetName, AssetCreationContext& context) override
         {
-            const auto file = m_search_path.Open(assetName);
+            // The game opens menu lists and menu files through its file system like the files they load
+            const auto openPath = menu::t5::SanitizeFileName(assetName);
+            if (!openPath)
+                return AssetCreationResult::NoAction();
+
+            const auto file = m_search_path.Open(*openPath);
             if (!file.IsOpen())
                 return AssetCreationResult::NoAction();
 
