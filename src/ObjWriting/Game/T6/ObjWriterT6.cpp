@@ -2,6 +2,7 @@
 
 #include "ClipMap/ClipMapJsonDumperT6.h"
 #include "FontIcon/FontIconDumperT6.h"
+#include "GameWorld/GameWorldJsonDumperT6.h"
 #include "Game/T6/Font/FontDumperT6.h"
 #include "Game/T6/Image/ImageDumperT6.h"
 #include "Game/T6/Maps/MapEntsDumperT6.h"
@@ -53,8 +54,8 @@ void ObjWriter::RegisterAssetDumpers(AssetDumpingContext& context)
     RegisterAssetDumper(std::make_unique<clip_map::JsonDumperT6<AssetClipMap>>());
     RegisterAssetDumper(std::make_unique<clip_map::JsonDumperT6<AssetClipMapPvs>>());
     // REGISTER_DUMPER(AssetDumperComWorld, m_com_world)
-    // REGISTER_DUMPER(AssetDumperGameWorldSp, m_game_world_sp)
-    // REGISTER_DUMPER(AssetDumperGameWorldMp, m_game_world_mp)
+    RegisterAssetDumper(std::make_unique<game_world::JsonDumperT6<AssetGameWorldSp>>());
+    RegisterAssetDumper(std::make_unique<game_world::JsonDumperT6<AssetGameWorldMp>>());
     RegisterAssetDumper(std::make_unique<map_ents::DumperT6>());
     // REGISTER_DUMPER(AssetDumperGfxWorld, m_gfx_world)
     RegisterAssetDumper(std::make_unique<light_def::DumperT6>());
