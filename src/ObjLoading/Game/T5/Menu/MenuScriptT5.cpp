@@ -471,6 +471,11 @@ bool MenuScript::ReadString(ScriptToken& token, char quote)
 
     token.m_string.push_back(delimiter);
     token.m_subtype = static_cast<int>(token.m_string.size());
+
+    // The game's tokens are C strings: an escaped NUL character ends the string there, without its closing quote
+    if (const auto nul = token.m_string.find('\0'); nul != std::string::npos)
+        token.m_string.resize(nul);
+
     return true;
 }
 
@@ -527,7 +532,19 @@ bool MenuScript::ReadNumber(ScriptToken& token)
 
         token.m_subtype |= octal ? number::OCTAL : number::DECIMAL;
         if (dot)
+        {
             token.m_subtype |= number::FLOAT;
+
+            // NumberValue skips the dot and reads the NUL character after it as a digit, so "1." becomes 1 - 4.8 = -3.8
+            if (token.m_string.find('.') == token.m_string.size() - 1u)
+            {
+                Error(std::format("number {} ends with a dot, which the game reads as {} - 4.8. Write {}0 instead",
+                                  token.m_string,
+                                  token.m_string.substr(0, token.m_string.size() - 1u),
+                                  token.m_string));
+                return false;
+            }
+        }
     }
 
     // Like PS_ReadNumber, which fails when a decimal number reaches MAX_TOKEN - 1 characters and other numbers MAX_TOKEN

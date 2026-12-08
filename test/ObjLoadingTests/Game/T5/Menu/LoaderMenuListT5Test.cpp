@@ -540,14 +540,86 @@ namespace
 
     TEST_CASE("LoaderMenuListT5: Fails on malformed menu lists", "[t5][menu][assetloader]")
     {
-        const std::string listText =
-            GENERATE("{ loadMenu \"ui/a.menu\" }", "{ loadMenu { \"ui/a.menu\"", "{ loadMenu { \"ui/a.menu }", "{ loadMenu { \"ui/missing.menu\" } }");
+        // At the end of an unclosed string the game continues reading past the end of the file
+        const std::string listText = GENERATE("{ loadMenu \"ui/a.menu\" }",
+                                              "{ loadMenu { \"ui/a.menu\"",
+                                              "{ loadMenu { \"ui/a.menu }",
+                                              "{ loadMenu { \"ui/missing.menu\" } }",
+                                              "{ loadMenu { \"ui/a.menu\" } \"unclosed\n",
+                                              "/* comment */ { loadMenu { \"ui/a.menu\" } \"unclosed");
 
         MenuTestContext test;
         test.m_search_path.AddFileData("ui/list.txt", listText);
         test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
 
         CHECK_FALSE(test.Load("ui/list.txt"));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Only menufile entries ending with .menu are menu files like in the Mod Tools linker", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+        test.m_search_path.AddFileData("ui/list.inc", "{ loadMenu { \"ui/a.menu\" } }");
+        test.m_search_path.AddFileData("ui/macros.inc", "#define MACRO 1\n{ menuDef { name \"ignored\" } }\n");
+        test.m_search_path.AddFileData("ui/LIST.MENU", "{ loadMenu { \"ui/a.menu\" } }");
+
+        // Other extensions are menu lists, a file with only macros or menus loads nothing
+        const auto* list = test.Load("ui/list.inc");
+        REQUIRE(list);
+        REQUIRE(list->Asset()->menuCount == 1);
+        CHECK(list->Asset()->menus[0]->window.name == "a"s);
+
+        const auto* macros = test.Load("ui/macros.inc");
+        REQUIRE(macros);
+        CHECK(macros->Asset()->menuCount == 0);
+
+        // In a menu file loadMenu is an unknown token
+        CHECK_FALSE(test.Load("ui/LIST.MENU"));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on menu file paths longer than the game supports", "[t5][menu][assetloader]")
+    {
+        // LoadScriptFile copies the path into a buffer of 64 characters
+        const auto longestPath = "ui/" + std::string(55, 'a') + ".menu";
+        REQUIRE(longestPath.size() == 63u);
+        const auto tooLongPath = "ui/" + std::string(56, 'a') + ".menu";
+
+        MenuTestContext test;
+        test.m_search_path.AddFileData(longestPath, "{ menuDef { name \"longest\" } }");
+        test.m_search_path.AddFileData(tooLongPath, "{ menuDef { name \"too_long\" } }");
+        test.m_search_path.AddFileData("ui/longest.txt", "{ loadMenu { \"" + longestPath + "\" } }");
+        test.m_search_path.AddFileData("ui/too_long.txt", "{ loadMenu { \"" + tooLongPath + "\" } }");
+
+        CHECK(test.Load("ui/longest.txt"));
+        CHECK_FALSE(test.Load("ui/too_long.txt"));
+        CHECK_FALSE(test.Load(tooLongPath));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on errors the game reports and continues after", "[t5][menu][assetloader]")
+    {
+        // The game reports them and continues, the Mod Tools linker reports a menu load error for each of them
+        const std::string menuText = GENERATE("unknownToken menuDef { name \"top\" }",
+                                              "; menuDef { name \"semicolon\" }",
+                                              "menuDef { name \"menu\" unknownKeyword }",
+                                              "menuDef { name \"item\" itemDef { unknownKeyword } }",
+                                              "assetGlobalDef { unknownKeyword } menuDef { name \"global\" }",
+                                              "assetGlobalDef fadeCycle menuDef { name \"brace\" }",
+                                              "menuDef { name \"binding\" allowedBinding \"a\" allowedBinding \"b\" }",
+                                              "menuDef { name \"horizontal\" rect 0 0 10 10 0 0 3 }",
+                                              "menuDef { name \"vertical\" rect 0 0 10 10 0 0 0 3 }",
+                                              "menuDef { name \"ownerdraw\" itemDef { ownerdraw 1 } }");
+
+        MenuTestContext test;
+        CHECK_FALSE(test.LoadSingleMenu(menuText));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on numbers that end with a dot", "[t5][menu][assetloader]")
+    {
+        // The game gives "100." the value 95.2, the Mod Tools linker wrote that as fadeClamp
+        const std::string menuText = GENERATE("menuDef { name \"dot\" fadeClamp 100. }", "#if 100. == 100\n#endif\nmenuDef { name \"condition\" }");
+
+        MenuTestContext test;
+        CHECK_FALSE(test.LoadSingleMenu(menuText));
     }
 
     TEST_CASE("LoaderMenuListT5: Global asset values apply to the following menus of the menu list", "[t5][menu][assetloader]")
@@ -845,7 +917,7 @@ namespace
         CHECK(enumDvar->enumDvarName == "test_enum"s);
     }
 
-    TEST_CASE("LoaderMenuListT5: Menu lists remove comments before reading tokens and reference each menu once", "[t5][menu][assetloader]")
+    TEST_CASE("LoaderMenuListT5: Menu lists remove comments before reading tokens and keep every menu they load", "[t5][menu][assetloader]")
     {
         // Like Com_Compress, a block comment does not separate the text around it
         MenuTestContext test;
@@ -857,11 +929,45 @@ namespace
         test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
         test.m_search_path.AddFileData("ui/dup.menu", "{ menuDef { name \"Dup\" } menuDef { name \"dup\" } }");
 
+        // The game adds every menu it parses (Menu_New), a menu with the name of an earlier one is that earlier menu
         const auto* menuList = test.Load("ui/list.txt");
         REQUIRE(menuList);
-        REQUIRE(menuList->Asset()->menuCount == 2);
+        REQUIRE(menuList->Asset()->menuCount == 4);
         CHECK(menuList->Asset()->menus[0]->window.name == "a"s);
         CHECK(menuList->Asset()->menus[1]->window.name == "dup"s);
+        CHECK(menuList->Asset()->menus[2] == menuList->Asset()->menus[1]);
+        CHECK(menuList->Asset()->menus[3] == menuList->Asset()->menus[0]);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Menu lists keep repeated menu files like the Mod Tools linker", "[t5][menu][assetloader]")
+    {
+        // The linker writes "a a b b" for this list, the repeated entries are the menus of the first load
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/list.txt", "{ loadMenu { \"ui/a.menu\" \"ui/a.menu\" \"ui/b.menu\" \"ui/b.menu\" } }");
+        test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+        test.m_search_path.AddFileData("ui/b.menu", "{ menuDef { name \"b\" } }");
+
+        const auto* menuList = test.Load("ui/list.txt");
+        REQUIRE(menuList);
+        REQUIRE(menuList->Asset()->menuCount == 4);
+        CHECK(menuList->Asset()->menus[0]->window.name == "a"s);
+        CHECK(menuList->Asset()->menus[1] == menuList->Asset()->menus[0]);
+        CHECK(menuList->Asset()->menus[2]->window.name == "b"s);
+        CHECK(menuList->Asset()->menus[3] == menuList->Asset()->menus[2]);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Repeated menus count towards the menu limit of a list", "[t5][menu][assetloader]")
+    {
+        std::string menuText = "{\n";
+        for (auto i = 0; i < 257; i++)
+            menuText += std::format("menuDef {{ name \"m{}\" }}\n", i);
+        menuText += "}\n";
+
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/list.txt", "{ loadMenu { \"ui/many.menu\" \"ui/many.menu\" } }");
+        test.m_search_path.AddFileData("ui/many.menu", menuText);
+
+        CHECK_FALSE(test.Load("ui/list.txt"));
     }
 
     TEST_CASE("LoaderMenuListT5: A reused menu file keeps all of its menus for other lists", "[t5][menu][assetloader]")
@@ -874,9 +980,10 @@ namespace
 
         const auto* first = test.Load("ui/first.txt");
         REQUIRE(first);
-        REQUIRE(first->Asset()->menuCount == 2);
+        REQUIRE(first->Asset()->menuCount == 3);
         CHECK(first->Asset()->menus[0]->window.name == "shared"s);
-        CHECK(first->Asset()->menus[1]->window.name == "extra"s);
+        CHECK(first->Asset()->menus[1] == first->Asset()->menus[0]);
+        CHECK(first->Asset()->menus[2]->window.name == "extra"s);
 
         const auto* second = test.Load("ui/second.txt");
         REQUIRE(second);
@@ -919,7 +1026,7 @@ namespace
     {
         MenuTestContext test;
         test.m_search_path.AddFileData("ui/self.menu", "#include \"ui/self.inc\"\n{ menuDef { name \"self\" } }");
-        test.m_search_path.AddFileData("ui/self.inc", "#include \"UI\\self.inc\"\n");
+        test.m_search_path.AddFileData("ui/self.inc", "#include \"UI\\\\self.inc\"\n");
 
         CHECK_FALSE(test.Load("ui/self.menu"));
     }
@@ -993,10 +1100,10 @@ namespace
 
     TEST_CASE("LoaderMenuListT5: Text after an include is read after the included file", "[t5][menu][assetloader]")
     {
-        // Like vanilla and mod menus that end include directives with a semicolon, which the game skips
+        // Like vanilla menus that end include directives inside of a menu with a semicolon, which the menu skips
         MenuTestContext test;
         test.m_search_path.AddFileData("ui/names.inc", "#define MENU_NAME \"included\"\n#undef UNUSED\n");
-        test.m_search_path.AddFileData("ui/after.menu", "#include \"ui/names.inc\"; { menuDef { name MENU_NAME } }\n");
+        test.m_search_path.AddFileData("ui/after.menu", "{ menuDef { #include \"ui/names.inc\"; name MENU_NAME } }\n");
 
         const auto* menuList = test.Load("ui/after.menu");
         REQUIRE(menuList);

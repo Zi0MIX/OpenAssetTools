@@ -29,10 +29,6 @@ namespace menu::t5::parser
 
     bool MenuFileParser::Parse(std::vector<ParsedMenu>& menus)
     {
-        // Like the engine, unknown tokens outside of definitions are skipped.
-        // Files that only contain macros (like .inc files listed as menu files) have a lot of them, so only the first one is reported.
-        auto unknownTokenCount = 0u;
-
         MenuToken token;
         while (ReadToken(token))
         {
@@ -49,14 +45,11 @@ namespace menu::t5::parser
                 if (!ParseMenuDef(menus))
                     return false;
             }
-            else if (unknownTokenCount++ == 0)
-                Warn(std::format("Unknown token {} in menu file. Expected \"menudef\" or \"assetglobaldef\"", token.m_string));
+            else
+                ErrorAndContinue(std::format("Unknown token {} in menu file. Expected \"menudef\" or \"assetglobaldef\"", token.m_string));
         }
 
-        if (unknownTokenCount > 1)
-            con::warn("{}: skipped {} unknown tokens outside of menu definitions", m_precompiler.GetFileName(), unknownTokenCount);
-
-        return !m_precompiler.HasError();
+        return !m_precompiler.HasError() && !m_continued_after_error;
     }
 
     void MenuFileParser::Error(const std::string& message) const
@@ -71,6 +64,13 @@ namespace menu::t5::parser
             con::warn("{}:{}: {} (ignored like the game does)", fileName, line, message);
         else
             con::error("{}:{}: {}", fileName, line, message);
+    }
+
+    void MenuFileParser::ErrorAndContinue(const std::string& message)
+    {
+        ReportError(m_precompiler.GetFileName(), m_precompiler.GetLine(), message);
+        if (m_tolerated_failure_depth == 0)
+            m_continued_after_error = true;
     }
 
     void MenuFileParser::Warn(const std::string& message) const
@@ -315,7 +315,7 @@ namespace menu::t5::parser
             else if (referencePoint == 2)
                 rect.x = rect.x - rect.w;
             else
-                Warn("invalid horizontal reference point");
+                ErrorAndContinue("invalid horizontal reference point");
         }
 
         if (ParseFlagOptional(referencePoint) && referencePoint)
@@ -325,7 +325,7 @@ namespace menu::t5::parser
             else if (referencePoint == 2)
                 rect.y = rect.y - rect.h;
             else
-                Warn("invalid vertical reference point");
+                ErrorAndContinue("invalid vertical reference point");
         }
 
         return true;
@@ -451,6 +451,10 @@ namespace menu::t5::parser
             }
         }
 
+        // The precompiler already reported why it stopped, the tokens read until then are no expression
+        if (m_precompiler.HasError())
+            return false;
+
         statement.line = line;
         statement.filename = DebugFileName(fileName);
 
@@ -480,9 +484,14 @@ namespace menu::t5::parser
 
     bool MenuFileParser::ParseAssetGlobalDef()
     {
+        // Asset_Parse: without the brace the game silently stops reading the file
         MenuToken token;
         if (!ReadToken(token) || !token.IsCaseInsensitive("{"))
+        {
+            if (!m_precompiler.HasError())
+                Error("expected '{' after assetGlobalDef, the game stops reading the file here");
             return false;
+        }
 
         while (true)
         {
@@ -521,8 +530,8 @@ namespace menu::t5::parser
             }
             else
             {
-                Warn(std::format("Unknown token {} in assetGlobalDef. Valid commands are 'fadeClamp', 'fadeCycle', 'fadeAmount', and 'fadeInAmount'",
-                                 token.m_string));
+                ErrorAndContinue(std::format(
+                    "Unknown token {} in assetGlobalDef. Valid commands are 'fadeClamp', 'fadeCycle', 'fadeAmount', and 'fadeInAmount'", token.m_string));
             }
         }
     }

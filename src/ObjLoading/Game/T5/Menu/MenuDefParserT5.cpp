@@ -153,7 +153,7 @@ namespace menu::t5::parser
             const auto foundKeyword = keywords.find(keyword);
             if (foundKeyword == keywords.end())
             {
-                Warn(std::format("unknown menu keyword {}", token.m_string));
+                ErrorAndContinue(std::format("unknown menu keyword {}", token.m_string));
                 continue;
             }
 
@@ -470,7 +470,7 @@ namespace menu::t5::parser
     bool MenuFileParser::MenuAllowedBinding(menuDef_t& menu)
     {
         if (menu.allowedBinding)
-            Warn("Only one 'allowedBinding' is supported");
+            ErrorAndContinue("Only one 'allowedBinding' is supported");
 
         return ParseString(menu.allowedBinding);
     }
