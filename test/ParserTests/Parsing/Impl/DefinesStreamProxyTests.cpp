@@ -1484,4 +1484,207 @@ namespace test::parsing::impl::defines_stream_proxy
 
         REQUIRE(proxy.Eof());
     }
+
+    TEST_CASE("DefinesStreamProxy: Parameters next to a token pasted parameter are expanded", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "#define WRAP(p, x) x p ## _fn",
+            "#define F(a, b) a b ## _x",
+            "#define G(a, b) x ## a b",
+            "WRAP(a, WRAP(b, 1))",
+            "F(F(1, y), z)",
+            "G(y, G(z, 1))",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+
+        ExpectLine(&proxy, 1, "");
+        ExpectLine(&proxy, 2, "");
+        ExpectLine(&proxy, 3, "");
+        ExpectLine(&proxy, 4, "1 b_fn a_fn");
+        ExpectLine(&proxy, 5, "1 y_x z_x");
+        ExpectLine(&proxy, 6, "xy xz 1");
+
+        REQUIRE(proxy.Eof());
+    }
+
+    TEST_CASE("DefinesStreamProxy: Token pasting keeps recursive macros of other tokens disabled", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "#define SELF SELF plus",
+            "#define ID(x) x",
+            "#define MIX(x, y) x + y ## _fn",
+            "#define PASTE_SELF(a) a ## _x OTHER",
+            "#define OTHER PASTE_SELF(foo)",
+            "ID(MIX(SELF, a))",
+            "ID(OTHER)",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+
+        ExpectLine(&proxy, 1, "");
+        ExpectLine(&proxy, 2, "");
+        ExpectLine(&proxy, 3, "");
+        ExpectLine(&proxy, 4, "");
+        ExpectLine(&proxy, 5, "");
+        ExpectLine(&proxy, 6, "SELF plus + a_fn");
+        ExpectLine(&proxy, 7, "foo_x OTHER");
+
+        REQUIRE(proxy.Eof());
+    }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics substitute arguments before expanding them", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "#define FOO 3",
+            "#define INNER(i) \"x\"#i",
+            "#define OUTER(i) INNER(i)",
+            "#define STR(x) #x",
+            "#define CAT(a, b) a##b",
+            "#define NAME foo",
+            "OUTER(FOO)",
+            "STR(a  b + \"c d\")",
+            "CAT(NAME, 2)",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        for (auto i = 1; i <= 6; i++)
+            ExpectLine(&proxy, i, "");
+        ExpectLine(&proxy, 7, "\"x\"\"FOO\"");
+        ExpectLine(&proxy, 8, "\"ab+\\\"c d\\\"\"");
+        ExpectLine(&proxy, 9, "NAME2");
+
+        REQUIRE(proxy.Eof());
+    }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics read expansions again with the following text", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "#define f(x) x+1",
+            "#define g f",
+            "#define PICK(a, b, c) ((a > b) ? c : 0)",
+            "#define PICK_1(i) PICK(i, 1, 10)",
+            "#define PICK_2(i) PICK(i, 2, PICK_1(i))",
+            "#define F(a, b) a b ## _x",
+            "g(2)",
+            "PICK_2(x)",
+            "F(F(1, y), z)",
+            "end g",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        for (auto i = 1; i <= 6; i++)
+            ExpectLine(&proxy, i, "");
+        ExpectLine(&proxy, 7, "2+1");
+        ExpectLine(&proxy, 8, "((x > 2) ? ((x > 1) ? 10 : 0) : 0)");
+        ExpectLine(&proxy, 9, "1 y_x z_x");
+        // Parameters on the next line are not supported, the name stays
+        ExpectLine(&proxy, 10, "end f");
+
+        REQUIRE(proxy.Eof());
+    }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics do not expand inside of quotes", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "#define NAME foo",
+            "#define Q(x) 'x' \"x\" x",
+            "exec 'NAME' \"NAME\" NAME Q(1)",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        ExpectLine(&proxy, 1, "");
+        ExpectLine(&proxy, 2, "");
+        ExpectLine(&proxy, 3, "exec 'NAME' \"NAME\" foo 'x' \"x\" 1");
+
+        REQUIRE(proxy.Eof());
+    }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics expand macro parameters over several lines", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "#define ADD(a, b) a + b",
+            "#define V 1",
+            "ADD(1,",
+            "2) ADD(3, 4)",
+            "#if V",
+            "yes",
+            "#endif",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        ExpectLine(&proxy, 1, "");
+        ExpectLine(&proxy, 2, "");
+        ExpectLine(&proxy, 3, "");
+        ExpectLine(&proxy, 4, "1 + 2 3 + 4");
+        ExpectLine(&proxy, 5, "");
+        ExpectLine(&proxy, 6, "yes");
+        ExpectLine(&proxy, 7, "");
+
+        REQUIRE(proxy.Eof());
+    }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics fail on macros that expand into themselves", "[parsing][parsingstream]")
+    {
+        const auto lines = GENERATE(std::vector<std::string>{"#define SELF SELF plus", "SELF"},
+                                    std::vector<std::string>{"#define A B", "#define B A", "A"},
+                                    std::vector<std::string>{"#define A B(1)", "#define B(x) A", "A"});
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        for (auto i = 1uz; i < lines.size(); i++)
+            ExpectLine(&proxy, static_cast<int>(i), "");
+
+        REQUIRE_THROWS_MATCHES(proxy.NextLine(), ParsingException, MessageMatches(ContainsSubstring("does not stop expanding into itself")));
+    }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics fail on function-like macros without parameters", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "#define f(x) x",
+            "f + 1",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        ExpectLine(&proxy, 1, "");
+        REQUIRE_THROWS_MATCHES(proxy.NextLine(), ParsingException, MessageMatches(ContainsSubstring("is used without parameters")));
+    }
+
+    TEST_CASE("DefinesStreamProxy: Game precompiler semantics drop backslashes inside of macro definitions", "[parsing][parsingstream]")
+    {
+        const std::vector<std::string> lines{
+            "#define A first \\ second \"a\\\\b\" \\",
+            "    third",
+            "A",
+        };
+
+        MockParserLineStream mockStream(lines);
+        DefinesStreamProxy proxy(&mockStream);
+        proxy.SetGamePrecompilerSemantics(true);
+
+        ExpectLine(&proxy, 1, "");
+        ExpectLine(&proxy, 2, "");
+        ExpectLine(&proxy, 3, "first   second \"a\\\\b\"     third");
+
+        REQUIRE(proxy.Eof());
+    }
 } // namespace test::parsing::impl::defines_stream_proxy

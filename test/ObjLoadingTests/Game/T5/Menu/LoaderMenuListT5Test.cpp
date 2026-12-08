@@ -8,6 +8,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <format>
 #include <string>
 
 using namespace T5;
@@ -598,6 +599,38 @@ namespace
         CHECK(item->typeData.textDef->text == "'a//b'"s);
     }
 
+    TEST_CASE("LoaderMenuListT5: Expressions of included files keep the file name like the game", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/inc/item.inc", "itemDef { type 1 visible when ( 1 ) }\n");
+        test.m_search_path.AddFileData("ui/names.menu",
+                                       "{\n"
+                                       "menuDef\n"
+                                       "{\n"
+                                       "    name \"names\"\n"
+                                       "    itemDef { type 1 visible when ( 1 ) }\n"
+                                       "    #include \"ui//inc/item.inc\"\n"
+                                       "}\n"
+                                       "}\n");
+
+        const auto* menuList = test.Load("ui/names.menu");
+        REQUIRE(menuList);
+        const auto* menu = menuList->Asset()->menus[0];
+        REQUIRE(menu->itemCount == 2);
+
+        CHECK(menu->items[0]->visibleExp.filename == "ui/names.menu"s);
+        CHECK(menu->items[1]->visibleExp.filename == "ui\\inc\\item.inc"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Line comments end at the end of the line even after a backslash", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        const auto* menu = test.LoadSingleMenu("// comment ending with a backslash \\\n"
+                                               "menuDef { name \"after_comment\" }");
+        REQUIRE(menu);
+        CHECK(menu->window.name == "after_comment"s);
+    }
+
     TEST_CASE("LoaderMenuListT5: Fails on precompiler directives", "[t5][menu][assetloader]")
     {
         const std::string itemText = GENERATE("rect $evalint(1 + 2) 0 10 10", "rect $evalfloat(1.5) 0 10 10", "rect $unknown 0 10 10");
@@ -633,5 +666,266 @@ namespace
         CHECK(exp.rpn[6].data.constant.internals.intVal == 7);
         CHECK(exp.rpn[7].data.cmdIdx == OP_EQUALS);
         CHECK(exp.rpn[8].type == RPN_END);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on list boxes with rows larger than the game can allocate", "[t5][menu][assetloader]")
+    {
+        // The sizes of the two columns add up to more than 4 GiB, which wraps around in 32 bit arithmetic
+        const std::string itemText = GENERATE("type 4\n"
+                                              "menuarea 1 2 0 0 10 10 2147483647 0 0 0\n"
+                                              "0 0 10 10 2147483647 0 0 0",
+                                              "type 4\n"
+                                              "menuitemsdef\n"
+                                              "{\n"
+                                              "    maxRows 1\n"
+                                              "    menuColDef { type 0 rect 0 0 10 10 maxChars 2147483647 }\n"
+                                              "    menuColDef { type 0 rect 0 0 10 10 maxChars 2147483647 }\n"
+                                              "}",
+                                              "type 4\nmenuarea 2147483647 1 0 0 10 10 2147483647 0 0 0");
+
+        MenuTestContext test;
+        CHECK_FALSE(test.LoadSingleItem(itemText));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on end of file inside of menuitemsdef", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/eof.menu", "{ menuDef { name \"eof\" itemDef { type 4 menuitemsdef { maxRows 100000000");
+
+        CHECK_FALSE(test.Load("ui/eof.menu"));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Compiles visibility bits", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        const auto* item = test.LoadSingleItem("type 1\n"
+                                               "visibilityBits bits( 1 !2 63 )");
+        REQUIRE(item);
+
+        CHECK(item->showBits == ((1ull << 1) | (1ull << 63)));
+        CHECK(item->hideBits == ~(1ull << 2));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on visibility bits out of range", "[t5][menu][assetloader]")
+    {
+        const std::string itemText = GENERATE("type 1\nvisibilityBits bits( 64 )", "type 1\nvisibilityBits bits( !64 )", "type 1\nvisibilityBits bits( 256 )");
+
+        MenuTestContext test;
+        CHECK_FALSE(test.LoadSingleItem(itemText));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Values the game ignores when it cannot parse them are warnings", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        const auto* menu = test.LoadSingleMenu("menuDef\n"
+                                               "{\n"
+                                               "    name \"tolerated\"\n"
+                                               "    itemDef\n"
+                                               "    {\n"
+                                               "        type 1\n"
+                                               "        visible when ( foo( 1 ) )\n"
+                                               "    }\n"
+                                               "    itemDef\n"
+                                               "    {\n"
+                                               "        type 4\n"
+                                               "        elementtype notanumber\n"
+                                               "        columns 1 1 2 3 bogus\n"
+                                               "    }\n"
+                                               "}");
+        REQUIRE(menu);
+        REQUIRE(menu->itemCount == 2);
+
+        // The game sets the visible flag before the expression fails and keeps it
+        constexpr auto WINDOW_FLAG_VISIBLE = 0x4;
+        CHECK(menu->items[0]->window.dynamicFlags[0] & WINDOW_FLAG_VISIBLE);
+        CHECK(menu->items[0]->visibleExp.numRpn == 0);
+
+        const auto* listBox = menu->items[1]->typeData.textDef->textTypeData.focusItemDef->focusTypeData.listBox;
+        REQUIRE(listBox);
+        CHECK(listBox->columnInfo[0].elementStyle == 0);
+        REQUIRE(listBox->numColumns == 1);
+        CHECK(listBox->columnInfo[0].maxChars == 3);
+        CHECK(listBox->columnInfo[0].rect.horzAlign == 0);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Compiles malformed expressions like the game", "[t5][menu][assetloader]")
+    {
+        const std::string expression = GENERATE("( 1 + )", "( 1 2 )", "( * )", "( )", "( 1 + ( ) )");
+
+        MenuTestContext test;
+        const auto* item = test.LoadSingleItem("type 1\nvisible when " + expression);
+        REQUIRE(item);
+        CHECK(item->visibleExp.numRpn > 0);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Compiles other item keywords", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        const auto* menu = test.LoadSingleMenu("menuDef\n"
+                                               "{\n"
+                                               "    name \"keywords\"\n"
+                                               "    execKey \"a\" { play \"key\"; }\n"
+                                               "    itemDef\n"
+                                               "    {\n"
+                                               "        type 1\n"
+                                               "        frame 2 0.25\n"
+                                               "        exp rect x ( 10 + 5 )\n"
+                                               "    }\n"
+                                               "    itemDef\n"
+                                               "    {\n"
+                                               "        type 10\n"
+                                               "        dvar \"test_float\"\n"
+                                               "        dvarFloatList { \"Low\" 0.5 \"High\" 2 }\n"
+                                               "    }\n"
+                                               "    itemDef\n"
+                                               "    {\n"
+                                               "        type 11\n"
+                                               "        dvarEnumList \"test_enum\"\n"
+                                               "    }\n"
+                                               "}");
+        REQUIRE(menu);
+        REQUIRE(menu->itemCount == 3);
+
+        REQUIRE(menu->onKey);
+        CHECK(menu->onKey->key == 'a');
+        REQUIRE(menu->onKey->keyScript);
+        REQUIRE(menu->onKey->keyScript->action);
+        CHECK(std::string(menu->onKey->keyScript->action).starts_with("play"));
+
+        const auto* item = menu->items[0];
+        CHECK(item->window.frameSize == Catch::Approx(2.0f));
+        CHECK(item->window.frameTexSize == Catch::Approx(0.25f));
+        REQUIRE(item->rectExpData);
+        CHECK(item->rectExpData->rectXExp.numRpn > 0);
+
+        const auto* multi = menu->items[1]->typeData.textDef->textTypeData.focusItemDef->focusTypeData.multi;
+        REQUIRE(multi);
+        REQUIRE(multi->count == 2);
+        CHECK(multi->strDef == 0);
+        CHECK(multi->dvarList[1] == "High"s);
+        CHECK(multi->dvarValue[0] == Catch::Approx(0.5f));
+        CHECK(multi->dvarValue[1] == Catch::Approx(2.0f));
+
+        const auto* enumDvar = menu->items[2]->typeData.textDef->textTypeData.focusItemDef->focusTypeData.enumDvar;
+        REQUIRE(enumDvar);
+        CHECK(enumDvar->enumDvarName == "test_enum"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Menu lists end tokens at comments and reference each menu once", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/list.txt",
+                                       "{\n"
+                                       "    loadMenu { ui/a.menu/* comment */ ui/dup.menu// comment\n"
+                                       "    \"ui/a.menu\" }\n"
+                                       "}\n");
+        test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+        test.m_search_path.AddFileData("ui/dup.menu", "{ menuDef { name \"Dup\" } menuDef { name \"dup\" } }");
+
+        const auto* menuList = test.Load("ui/list.txt");
+        REQUIRE(menuList);
+        REQUIRE(menuList->Asset()->menuCount == 2);
+        CHECK(menuList->Asset()->menus[0]->window.name == "a"s);
+        CHECK(menuList->Asset()->menus[1]->window.name == "dup"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on menu lists the game cannot load", "[t5][menu][assetloader]")
+    {
+        const auto variant = GENERATE(0, 1, 2);
+
+        MenuTestContext test;
+        if (variant == 0)
+        {
+            test.m_search_path.AddFileData("ui/list.txt", "{ loadMenu { \"ui/a.menu\" } } /* unterminated");
+            test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+        }
+        else if (variant == 1)
+        {
+            test.m_search_path.AddFileData("ui/list.txt", "{ loadMenu { \"ui/a.menu\" } }" + std::string(0x8000, ' '));
+            test.m_search_path.AddFileData("ui/a.menu", "{ menuDef { name \"a\" } }");
+        }
+        else
+        {
+            std::string menuText = "{\n";
+            for (auto i = 0; i < 513; i++)
+                menuText += std::format("menuDef {{ name \"m{}\" }}\n", i);
+            menuText += "}\n";
+
+            test.m_search_path.AddFileData("ui/list.txt", "{ loadMenu { \"ui/many.menu\" } }");
+            test.m_search_path.AddFileData("ui/many.menu", menuText);
+        }
+
+        CHECK_FALSE(test.Load("ui/list.txt"));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on menu files that include themselves", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/self.menu", "#include \"ui/self.inc\"\n{ menuDef { name \"self\" } }");
+        test.m_search_path.AddFileData("ui/self.inc", "#include \"UI\\self.inc\"\n");
+
+        CHECK_FALSE(test.Load("ui/self.menu"));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Expands macros like the game's precompiler", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        const auto* menu = test.LoadSingleMenu("#define LABEL changed\n"
+                                               "#define STR(x) #x\n"
+                                               "#define QUOTED(x) 'x'\n"
+                                               "#define FOO 3\n"
+                                               "#define INNER(i) #i\n"
+                                               "#define OUTER(i) INNER(i)\n"
+                                               "menuDef\n"
+                                               "{\n"
+                                               "    name \"macros\"\n"
+                                               "    itemDef { type 1 text 'LABEL' }\n"
+                                               "    itemDef { type 1 text STR(a  b) }\n"
+                                               "    itemDef { type 1 text QUOTED(1) }\n"
+                                               "    itemDef { type 1 text OUTER(FOO) }\n"
+                                               "}");
+        REQUIRE(menu);
+        REQUIRE(menu->itemCount == 4);
+
+        CHECK(menu->items[0]->typeData.textDef->text == "'LABEL'"s);
+        CHECK(menu->items[1]->typeData.textDef->text == "ab"s);
+        CHECK(menu->items[2]->typeData.textDef->text == "'x'"s);
+        CHECK(menu->items[3]->typeData.textDef->text == "FOO"s);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on macros that expand into themselves", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        CHECK_FALSE(test.LoadSingleMenu("#define SELF SELF\n"
+                                        "menuDef { name SELF }"));
+    }
+
+    TEST_CASE("LoaderMenuListT5: Fails on NUL characters in menu files", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        test.m_search_path.AddFileData("ui/nul.menu", "{ menuDef { name \"nul\" }"s + '\0' + " menuDef { name \"after\" } }");
+
+        CHECK_FALSE(test.Load("ui/nul.menu"));
+    }
+
+    TEST_CASE("LoaderMenuListT5: An include continuing a macro definition of the previous file is part of the macro", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        // The last line of the first include ends with a line continuation, so the game makes the next include part of the macro
+        test.m_search_path.AddFileData("ui/continued.inc", "#define CONTINUED 1 \\\n");
+        test.m_search_path.AddFileData("ui/skipped.inc", "#define SKIPPED_WAS_INCLUDED\n");
+        test.m_search_path.AddFileData("ui/continued.menu",
+                                       "#include \"ui/continued.inc\"\n"
+                                       "#include \"ui/skipped.inc\"\n"
+                                       "#ifdef SKIPPED_WAS_INCLUDED\n"
+                                       "{ menuDef { name \"included\" } }\n"
+                                       "#else\n"
+                                       "{ menuDef { name \"continued\" } }\n"
+                                       "#endif\n");
+
+        const auto* menuList = test.Load("ui/continued.menu");
+        REQUIRE(menuList);
+        REQUIRE(menuList->Asset()->menuCount == 1);
+        CHECK(menuList->Asset()->menus[0]->window.name == "continued"s);
     }
 } // namespace

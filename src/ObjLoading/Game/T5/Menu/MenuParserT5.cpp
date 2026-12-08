@@ -674,10 +674,11 @@ namespace
     class MenuFileParser
     {
     public:
-        MenuFileParser(MemoryManager& memory, AssetCreationContext& context, MenuLoadState& loadState, IParserLineStream& stream)
+        MenuFileParser(MemoryManager& memory, AssetCreationContext& context, MenuLoadState& loadState, IParserLineStream& stream, std::string rootFileName)
             : m_memory(memory),
               m_context(context),
               m_load_state(loadState),
+              m_root_file_name(std::move(rootFileName)),
               m_tokenizer(stream),
               m_expression_compiler(memory),
               m_condition_stack_size(0)
@@ -723,7 +724,24 @@ namespace
 
         void Error(const std::string& message) const
         {
-            con::error("{}:{}: {}", m_tokenizer.GetFileName(), m_tokenizer.GetLine(), message);
+            ReportError(m_tokenizer.GetFileName(), m_tokenizer.GetLine(), message);
+        }
+
+        void ReportError(const std::string& fileName, const int line, const std::string& message) const
+        {
+            // The game ignores some failures and continues with default values, those are only warnings
+            if (m_tolerated_failure_depth > 0)
+                con::warn("{}:{}: {} (ignored like the game does)", fileName, line, message);
+            else
+                con::error("{}:{}: {}", fileName, line, message);
+        }
+
+        template<typename Func> bool WithFailuresTolerated(Func&& func)
+        {
+            m_tolerated_failure_depth++;
+            const auto result = func();
+            m_tolerated_failure_depth--;
+            return result;
         }
 
         void Warn(const std::string& message) const
@@ -881,6 +899,16 @@ namespace
 
             out = negative ? static_cast<int>(0u - static_cast<unsigned>(token.m_int_value)) : token.m_int_value;
             return true;
+        }
+
+        // The game uses a default value when the number is missing or cannot be parsed
+        bool ParseOptionalIntOnLine(int& out)
+        {
+            return WithFailuresTolerated(
+                [&]
+                {
+                    return ParseIntOnLine(out);
+                });
         }
 
         bool ParseFloat(float& out)
@@ -1124,16 +1152,50 @@ namespace
             }
 
             statement.line = line;
-            statement.filename = m_memory.Dup(fileName.c_str());
+            statement.filename = DebugFileName(fileName);
 
             std::string errorMessage;
-            if (!m_expression_compiler.Compile(text, statement, errorMessage))
+            std::string warningMessage;
+            const auto compiled = m_expression_compiler.Compile(text, statement, errorMessage, warningMessage);
+            if (!warningMessage.empty())
+                con::warn("{}:{}: Expression warning: {}", fileName, line, warningMessage);
+            if (!compiled)
             {
-                con::error("{}:{}: Expression error: {}", fileName, line, errorMessage);
+                ReportError(fileName, line, std::format("Expression error: {}", errorMessage));
                 return false;
             }
 
             return true;
+        }
+
+        // The file name expressions keep for debugging, shared by all expressions of the file
+        char* DebugFileName(const std::string& fileName)
+        {
+            const auto [entry, inserted] = m_debug_file_names.try_emplace(fileName, nullptr);
+            if (inserted)
+            {
+                // Like the game's PC_ConvertPath, included files are named with single backslashes
+                auto name = fileName;
+                if (fileName != m_root_file_name)
+                {
+                    const auto isSeparator = [](const char c)
+                    {
+                        return c == '/' || c == '\\';
+                    };
+                    std::string converted;
+                    for (const auto c : name)
+                    {
+                        if (isSeparator(c) && !converted.empty() && converted.back() == '\\')
+                            continue;
+                        converted += isSeparator(c) ? '\\' : c;
+                    }
+                    name = std::move(converted);
+                }
+
+                entry->second = m_memory.Dup(name.c_str());
+            }
+
+            return entry->second;
         }
 
         // =========================================================
@@ -1483,11 +1545,14 @@ namespace
 
                 if (token.m_type == MenuTokenType::NUMBER)
                 {
-                    // The engine shifts by the low byte of the number, shifting by 64 or more leaves no bit
-                    const auto shift = static_cast<std::uint8_t>(token.m_int_value);
-                    if (shift >= 64)
-                        Warn(std::format("visibility bit {} is out of range and has no effect", token.m_int_value));
-                    const auto bit = shift < 64 ? 1ull << shift : 0ull;
+                    // The engine shifts by the low byte of the number without a range check, which either fails with a confusing
+                    // message or sets an unrelated bit, so out of range bits are an error here
+                    if (token.m_int_value < 0 || token.m_int_value >= 64)
+                    {
+                        Error(std::format("visibility bit {} is out of range, bits must be from 0 to 63", token.m_int_value));
+                        return false;
+                    }
+                    const auto bit = 1ull << token.m_int_value;
                     if (setNextBitAsHideBit)
                     {
                         if (showBits & bit)
@@ -1559,8 +1624,16 @@ namespace
             if (token.IsCaseInsensitive("when") || token.IsCaseInsensitive("if"))
             {
                 window.dynamicFlags[0] |= WINDOW_FLAG_VISIBLE;
-                if (ReadExpression(visibleExp))
+
+                // When the expression cannot be compiled the game uses the number value of the keyword instead
+                if (WithFailuresTolerated(
+                        [&]
+                        {
+                            return ReadExpression(visibleExp);
+                        }))
+                {
                     return true;
+                }
             }
 
             if (std::atoi(token.m_string.c_str()))
@@ -2522,8 +2595,7 @@ namespace
             if (!listBox)
                 return false;
 
-            if (item.type == ITEM_TYPE_LISTBOX)
-                listBox->*member = 1;
+            listBox->*member = 1;
             return true;
         }
 
@@ -2616,14 +2688,24 @@ namespace
             if (!listBox)
                 return false;
 
-            ParseInt(listBox->columnInfo[0].elementStyle);
+            // The game ignores values it cannot parse
+            const auto parseElementStyle = [this](int& elementStyle)
+            {
+                return WithFailuresTolerated(
+                    [&]
+                    {
+                        return ParseInt(elementStyle);
+                    });
+            };
+
+            parseElementStyle(listBox->columnInfo[0].elementStyle);
             for (auto i = 1; i < MAX_LISTBOX_COLUMNS; i++)
                 listBox->columnInfo[i].elementStyle = listBox->columnInfo[0].elementStyle;
 
             for (auto i = 1; i < listBox->numColumns && i < MAX_LISTBOX_COLUMNS; i++)
             {
                 listBox->columnInfo[i].elementStyle = 0;
-                ParseInt(listBox->columnInfo[i].elementStyle);
+                parseElementStyle(listBox->columnInfo[i].elementStyle);
             }
 
             return true;
@@ -2663,7 +2745,7 @@ namespace
                 column.maxChars = maxChars;
 
                 auto align = 0;
-                column.rect.horzAlign = ParseIntOnLine(align) ? align : 0;
+                column.rect.horzAlign = ParseOptionalIntOnLine(align) ? align : 0;
             }
 
             return true;
@@ -2701,7 +2783,8 @@ namespace
 
         bool CheckRowMemory(const int maxRows, const std::vector<int>& cellMaxChars, const size_t extraBytesPerRow) const
         {
-            auto bytesPerRow = sizeof(MenuRow) + cellMaxChars.size() * sizeof(MenuCell) + extraBytesPerRow;
+            // 64 bit arithmetic so the sum cannot overflow like size_t on x86, compared by division so the product cannot either
+            auto bytesPerRow = static_cast<uint64_t>(sizeof(MenuRow) + cellMaxChars.size() * sizeof(MenuCell) + extraBytesPerRow);
             for (const auto maxChars : cellMaxChars)
             {
                 if (maxChars < 0)
@@ -2709,10 +2792,10 @@ namespace
                     Error(std::format("list box cells cannot have a negative maxChars ({})", maxChars));
                     return false;
                 }
-                bytesPerRow += static_cast<size_t>(maxChars);
+                bytesPerRow += static_cast<uint64_t>(maxChars);
             }
 
-            if (maxRows > 0 && bytesPerRow > MAX_LISTBOX_ROWS_MEMORY / static_cast<size_t>(maxRows))
+            if (maxRows > 0 && bytesPerRow > MAX_LISTBOX_ROWS_MEMORY / static_cast<uint64_t>(maxRows))
             {
                 Error(std::format("list box with {} rows of {} bytes needs more memory than the game can provide", maxRows, bytesPerRow));
                 return false;
@@ -2758,8 +2841,8 @@ namespace
                 column.maxChars = maxChars;
 
                 auto align = 0;
-                column.rect.horzAlign = ParseIntOnLine(align) ? align : 0;
-                column.rect.vertAlign = ParseIntOnLine(align) ? align : 4;
+                column.rect.horzAlign = ParseOptionalIntOnLine(align) ? align : 0;
+                column.rect.vertAlign = ParseOptionalIntOnLine(align) ? align : 4;
             }
 
             return true;
@@ -2924,8 +3007,8 @@ namespace
             std::vector<MenuCell> cells;
             if (!ReadToken(token))
             {
-                AllocMenuRows(*listBox, 0);
-                return true;
+                Error("menuItemDef Error: end of file inside menuitemsdef");
+                return false;
             }
 
             while (token.IsCaseInsensitive("menuColDef") && cells.size() < MAX_LISTBOX_COLUMNS)
@@ -2941,6 +3024,12 @@ namespace
                     Error("menuItemDef Error: Could not parse key.");
                     return false;
                 }
+            }
+
+            if (!token.IsCaseInsensitive("}"))
+            {
+                Error("menuItemDef Error: Expected '}'");
+                return false;
             }
 
             std::vector<int> cellMaxChars;
@@ -2962,12 +3051,6 @@ namespace
                     row.cells[j].type = cells[j].type;
                     row.cells[j].stringValue = AllocCellString(cells[j].maxChars);
                 }
-            }
-
-            if (!token.IsCaseInsensitive("}"))
-            {
-                Error("menuItemDef Error: Expected '}'");
-                return false;
             }
 
             return true;
@@ -3658,6 +3741,8 @@ namespace
         MemoryManager& m_memory;
         AssetCreationContext& m_context;
         MenuLoadState& m_load_state;
+        std::string m_root_file_name;
+        std::unordered_map<std::string, char*> m_debug_file_names;
         MenuTokenizer m_tokenizer;
         MenuExpressionCompiler m_expression_compiler;
 
@@ -3666,6 +3751,7 @@ namespace
         std::vector<itemDef_s*> m_current_items;
         std::vector<animParamsDef_t*>* m_current_anim_states = nullptr;
         bool m_in_state = false;
+        int m_tolerated_failure_depth = 0;
         std::vector<XAssetInfoGeneric*> m_current_dependencies;
         std::unordered_set<XAssetInfoGeneric*> m_current_dependency_set;
     };
@@ -3835,11 +3921,11 @@ MenuParser::MenuParser(MemoryManager& memory, AssetCreationContext& context, Men
 {
 }
 
-bool MenuParser::ParseMenuFile(IParserLineStream& stream, std::vector<ParsedMenu>& menus)
+bool MenuParser::ParseMenuFile(IParserLineStream& stream, const std::string& fileName, std::vector<ParsedMenu>& menus)
 {
     try
     {
-        MenuFileParser parser(m_memory, m_context, m_load_state, stream);
+        MenuFileParser parser(m_memory, m_context, m_load_state, stream, fileName);
         return parser.Parse(menus);
     }
     catch (const ParsingException& e)

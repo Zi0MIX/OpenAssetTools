@@ -2,10 +2,22 @@
 
 #include "Parsing/IParserLineStream.h"
 
+#include <cstdint>
+
+enum class CommentSyntax : std::uint8_t
+{
+    // Like C: a line comment ending with a backslash continues on the next line
+    C,
+
+    // Like the script lexer of the games (botlib): text in single quotes is a literal that cannot contain comments,
+    // and a line comment always ends at the end of its line
+    GAME_SCRIPT
+};
+
 class CommentRemovingStreamProxy final : public IParserLineStream
 {
     IParserLineStream* const m_stream;
-    const bool m_single_quote_literals;
+    const CommentSyntax m_syntax;
     bool m_inside_multi_line_comment;
     bool m_next_line_is_comment;
     ParserLine m_multi_line_comment_start_line;
@@ -14,9 +26,9 @@ class CommentRemovingStreamProxy final : public IParserLineStream
 public:
     /**
      * \param stream The stream to remove comments from.
-     * \param singleQuoteLiterals Whether text in single quotes is a literal that cannot contain comments, like text in double quotes.
+     * \param syntax The comment rules to follow.
      */
-    explicit CommentRemovingStreamProxy(IParserLineStream* stream, bool singleQuoteLiterals = false);
+    explicit CommentRemovingStreamProxy(IParserLineStream* stream, CommentSyntax syntax = CommentSyntax::C);
 
     ParserLine NextLine() override;
     bool IncludeFile(const std::string& filename) override;

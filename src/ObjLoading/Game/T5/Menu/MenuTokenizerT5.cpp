@@ -260,7 +260,12 @@ bool MenuTokenizer::SkipWhiteSpace(int& linesCrossed)
     {
         const auto c = PeekChar();
         if (c == '\0')
+        {
+            // The engine reads the file as a C string, so it would silently stop here
+            if (m_position.m_line_index < m_lines.size())
+                ReportError("unexpected NUL character, the game stops reading the file here");
             return false;
+        }
 
         if (!IsWhiteSpace(c))
             return true;
@@ -277,6 +282,16 @@ void MenuTokenizer::ReportError(const std::string& message)
     m_error = true;
     con::error("{}:{}: {}", GetFileName(), GetLine(), message);
 }
+
+namespace
+{
+    // The engine limits escape values above 255 to 255, values that wrapped around to negative numbers are kept
+    char ClampEscapeValue(const unsigned value)
+    {
+        const auto signedValue = static_cast<int>(value);
+        return static_cast<char>(signedValue > 255 ? 255 : signedValue);
+    }
+} // namespace
 
 bool MenuTokenizer::ReadEscapeCharacter(char& out)
 {
@@ -323,23 +338,25 @@ bool MenuTokenizer::ReadEscapeCharacter(char& out)
     case 'x':
     {
         Advance();
-        auto value = 0;
+
+        // Like the engine's int, the value wraps around on overflow
+        auto value = 0u;
         while (true)
         {
             const auto h = PeekChar();
             if (IsDigit(h))
-                value = value * 16 + (h - '0');
+                value = value * 16u + static_cast<unsigned>(h - '0');
             else if (h >= 'A' && h <= 'Z')
-                value = value * 16 + (h - 'A' + 10);
+                value = value * 16u + static_cast<unsigned>(h - 'A' + 10);
             else if (h >= 'a' && h <= 'z')
-                value = value * 16 + (h - 'a' + 10);
+                value = value * 16u + static_cast<unsigned>(h - 'a' + 10);
             else
                 break;
 
             Advance();
         }
 
-        out = static_cast<char>(value > 255 ? 255 : value);
+        out = ClampEscapeValue(value);
         return true;
     }
     default:
@@ -350,14 +367,15 @@ bool MenuTokenizer::ReadEscapeCharacter(char& out)
             return false;
         }
 
-        auto value = 0;
+        // Like the engine's int, the value wraps around on overflow
+        auto value = 0u;
         while (IsDigit(PeekChar()))
         {
-            value = value * 10 + (PeekChar() - '0');
+            value = value * 10u + static_cast<unsigned>(PeekChar() - '0');
             Advance();
         }
 
-        out = static_cast<char>(value > 255 ? 255 : value);
+        out = ClampEscapeValue(value);
         return true;
     }
     }
