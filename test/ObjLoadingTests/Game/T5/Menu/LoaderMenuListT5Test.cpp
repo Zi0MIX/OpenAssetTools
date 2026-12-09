@@ -2,6 +2,7 @@
 
 #include "Asset/IDefaultAssetCreator.h"
 #include "Game/T5/GameT5.h"
+#include "Localize/LocalizeReferenceZoneState.h"
 #include "SearchPath/MockSearchPath.h"
 #include "Utils/Logging/Log.h"
 #include "Utils/MemoryManager.h"
@@ -1518,5 +1519,21 @@ namespace
         const auto* menuList = test.Load("ui/list.txt");
         REQUIRE(menuList);
         CHECK(menuList->Asset()->menuCount == 0);
+    }
+
+    TEST_CASE("LoaderMenuListT5: Remembers the localized strings that menus refer to", "[t5][menu][assetloader]")
+    {
+        MenuTestContext test;
+        REQUIRE(test.LoadSingleItem("type 1\n"
+                                    "text \"@MOD_HELLO\"\n"
+                                    "action { setdvar ui_text \"@MOD_ACTION\"; setdvar ui_empty \"@\" }"));
+
+        const auto& references = test.m_context.GetZoneAssetCreationState<LocalizeReferenceZoneState>().m_references;
+        REQUIRE(references.contains("MOD_HELLO"));
+        CHECK(references.at("MOD_HELLO").starts_with("ui/single.menu:"));
+        CHECK(references.contains("MOD_ACTION"));
+
+        // A lone '@' refers to nothing
+        CHECK_FALSE(references.contains(""));
     }
 } // namespace

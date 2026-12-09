@@ -70,6 +70,9 @@ namespace menu::t5
         MenuGlobalAssetOverrides m_file_overrides;
 
         std::array<ConditionStackMember, 64> m_condition_stack{};
+
+        // Whether a material was already missing, which explains where materials of the game are found
+        bool m_reported_missing_material = false;
     };
 
     struct ParsedMenu

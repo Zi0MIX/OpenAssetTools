@@ -22,6 +22,7 @@ namespace menu::t5::parser
           m_context(context),
           m_load_state(loadState),
           m_precompiler(precompiler),
+          m_localize_references(context.GetZoneAssetCreationState<LocalizeReferenceZoneState>()),
           m_expression_compiler(memory),
           m_condition_stack_size(0)
     {
@@ -93,12 +94,29 @@ namespace menu::t5::parser
 
     bool MenuFileParser::ReadToken(MenuToken& token)
     {
-        return m_precompiler.ReadToken(token);
+        if (!m_precompiler.ReadToken(token))
+            return false;
+
+        RememberLocalizeReference(token);
+        return true;
     }
 
     bool MenuFileParser::ReadTokenOnLine(MenuToken& token)
     {
-        return m_precompiler.ReadLine(token);
+        if (!m_precompiler.ReadLine(token))
+            return false;
+
+        RememberLocalizeReference(token);
+        return true;
+    }
+
+    void MenuFileParser::RememberLocalizeReference(const MenuToken& token)
+    {
+        // Strings starting with '@' are the keys of localized strings, like "@MENU_YES"
+        if (token.m_type != MenuTokenType::STRING || token.m_string.size() < 2 || token.m_string[0] != '@')
+            return;
+
+        m_localize_references.AddReference(token.m_string.substr(1), std::format("{}:{}", m_precompiler.GetFileName(), m_precompiler.GetLine()));
     }
 
     const char* MenuFileParser::Dup(const std::string& str) const
@@ -374,7 +392,16 @@ namespace menu::t5::parser
 
         if (!materialInfo)
         {
-            Error(std::format("Failed to load material \"{}\"", name));
+            auto message = std::format("Failed to load material \"{}\"", name);
+            if (!m_load_state.m_reported_missing_material)
+            {
+                // Explained once, the menus of a mod usually use many materials of the game
+                m_load_state.m_reported_missing_material = true;
+                message += ". Materials of the game are only found in zones loaded with --load, such as code_post_gfx.ff, common.ff and "
+                           "frontend.ff of the game's zone/Common folder, and plutonium_ui.ff of Plutonium for the menus of Plutonium";
+            }
+
+            Error(message);
             return false;
         }
 

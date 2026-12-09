@@ -2,6 +2,7 @@
 
 #include "Asset/AssetCreationContext.h"
 #include "Game/T5/T5.h"
+#include "Localize/LocalizeReferenceZoneState.h"
 #include "MenuConstantExpressionEvaluatorT5.h"
 #include "MenuExpressionCompilerT5.h"
 #include "MenuParserCommonT5.h"
@@ -58,6 +59,7 @@ namespace menu::t5::parser
 
         // Reads a token on the current line like PC_ReadLineHandle. A backslash allows continuing on the next line.
         bool ReadTokenOnLine(MenuToken& token);
+        void RememberLocalizeReference(const MenuToken& token);
 
         const char* Dup(const std::string& str) const;
         bool ParseString(const char*& out);
@@ -328,6 +330,7 @@ namespace menu::t5::parser
         MenuLoadState& m_load_state;
         std::unordered_map<std::string, char*> m_debug_file_names;
         MenuPrecompiler& m_precompiler;
+        LocalizeReferenceZoneState& m_localize_references;
         MenuExpressionCompiler m_expression_compiler;
         size_t m_condition_stack_size;
         std::vector<T5::itemDef_s*> m_current_items;

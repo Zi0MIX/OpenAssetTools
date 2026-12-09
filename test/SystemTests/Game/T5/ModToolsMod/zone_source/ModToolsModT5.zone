@@ -1,0 +1,9 @@
+>game,T5
+
+// The rows of a Mod Tools mod.csv, menu files and menu lists are "menufile"
+menufile,ui/mod_options.menu
+menufile,ui/mod_menus.txt
+menufile,ui_mp/mod_macros.inc
+
+// Keys of mod.str are prefixed with "MOD_" by --localize-mod-tools
+localize,mod

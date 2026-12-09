@@ -1,0 +1,11 @@
+VERSION             "1"
+CONFIG              "C:\cod\bin\StringEd.cfg"
+FILENOTES           ""
+
+REFERENCE           HELLO
+LANG_ENGLISH        "Hello"
+
+REFERENCE           GOODBYE
+LANG_ENGLISH        "Goodbye"
+
+ENDMARKER

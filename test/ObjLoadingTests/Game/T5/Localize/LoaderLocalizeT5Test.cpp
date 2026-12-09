@@ -1,12 +1,15 @@
 #include "Game/T5/Localize/LoaderLocalizeT5.h"
 
 #include "Game/T5/GameT5.h"
+#include "Localize/LocalizeReferenceZoneState.h"
 #include "ObjLoading.h"
 #include "SearchPath/MockSearchPath.h"
+#include "Utils/Logging/Log.h"
 #include "Utils/MemoryManager.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <string>
+#include <vector>
 
 using namespace T5;
 using namespace std::literals;
@@ -281,5 +284,45 @@ namespace
         CHECK(GetLocalizedValue(zone, "TYPO") == nullptr);
         CHECK(GetLocalizedValue(zone, "FRENCH_ONLY") == nullptr);
         CHECK(GetLocalizedValue(zone, "ENGLISH_THEN_GERMAN") == "english"s);
+    }
+
+    // Links LOCALIZE_FILE as "mod" and returns how many warnings finalizing the zone reports for the references
+    size_t WarningsForReferences(const bool prefixKeys, const std::vector<std::string>& references)
+    {
+        const ConfigurationGuard configuration(prefixKeys);
+
+        MockSearchPath searchPath;
+        searchPath.AddFileData("localizedstrings/mod.str", LOCALIZE_FILE);
+
+        Zone zone("MockZone", 0, GameId::T5, GamePlatform::PC);
+        zone.m_language = GameLanguage::LANGUAGE_ENGLISH;
+
+        MemoryManager memory;
+        AssetCreatorCollection creatorCollection(zone);
+        IgnoredAssetLookup ignoredAssetLookup;
+        AssetCreationContext context(zone, &creatorCollection, &ignoredAssetLookup);
+
+        auto& referenceState = context.GetZoneAssetCreationState<LocalizeReferenceZoneState>();
+        for (const auto& reference : references)
+            referenceState.AddReference(reference, "ui/test.menu:1");
+
+        const auto loader = localize::CreateLoaderT5(memory, searchPath, zone);
+        REQUIRE(loader->CreateAsset("mod", context).HasBeenSuccessful());
+
+        const size_t before = con::_warningCount;
+        loader->FinalizeZone(context);
+        return con::_warningCount - before;
+    }
+
+    TEST_CASE("LoaderLocalizeT5: Warns about references that only exist with the prefix of the Mod Tools linker", "[t5][localize][assetloader]")
+    {
+        // Menus of Mod Tools mods refer to "ENABLED_CAPS" in mod.str as "@MOD_ENABLED_CAPS", one warning for the file
+        CHECK(WarningsForReferences(false, {"MOD_ENABLED_CAPS", "mod_disabled_caps"}) == 1u);
+
+        // Keys are prefixed, so the references are found
+        CHECK(WarningsForReferences(true, {"MOD_ENABLED_CAPS", "MOD_DISABLED_CAPS"}) == 0u);
+
+        // References of the keys as they are written and of keys that the file does not have
+        CHECK(WarningsForReferences(false, {"ENABLED_CAPS", "MOD_UNKNOWN", "MENU_ENABLED_CAPS"}) == 0u);
     }
 } // namespace
