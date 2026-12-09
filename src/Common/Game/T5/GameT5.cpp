@@ -37,6 +37,9 @@ namespace T5
     {
         AddAssetTypeNameAlias<AssetTechniqueSet>("techset");
         AddAssetTypeNameAlias<AssetLightDef>("gfxlightdef");
+
+        // The asset type of menu files and menu lists in the zone sources of the Mod Tools
+        AddAssetTypeNameAlias<AssetMenuList>("menufile");
     }
 
     GameId Game::GetId() const

@@ -20,6 +20,11 @@ namespace
             return CreateLocalizeAsset(assetName, context);
         }
 
+        void FinalizeZone(AssetCreationContext& context) override
+        {
+            ReportReferencesMissingFilePrefix(context);
+        }
+
     protected:
         AssetCreationResult CreateAssetFromCommonAsset(const CommonLocalizeEntry& localizeEntry, AssetCreationContext& context) override
         {

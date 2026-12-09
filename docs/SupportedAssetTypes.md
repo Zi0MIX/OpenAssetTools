@@ -231,9 +231,10 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 T5 menus and localized strings:
 
 - A zone definition entry `menulist,<name>` compiles a single menu file when the name ends with `.menu` and a menu list
-  otherwise, into a `MenuList` and one `menuDef_t` for each menu in it. Rows of the Mod Tools' `menufile` type become
-  `menulist` rows. Like the Mod Tools linker, any other extension is a menu list, so a `.inc` file of macros listed as
-  `menufile` loads nothing.
+  otherwise, into a `MenuList` and one `menuDef_t` for each menu in it. `menufile`, the type of these rows in the Mod
+  Tools' `mod.csv`, is another name for `menulist`. Like the Mod Tools linker, any other extension is a menu list, so a
+  `.inc` file of macros listed as `menufile` loads nothing. [ModdingT5.md](ModdingT5.md) shows how to build a Mod Tools
+  mod.
 - Menu lists are read like the game reads them: only the files inside of `loadMenu { ... }` blocks are loaded, strings
   unescape `\"` and `\\`, and text without quotes is one token up to the next whitespace, braces and quotes included
   (`loadMenu {"ui/a.menu"}` loads nothing). The list ends at its closing `}` (a token starting with `}`), at an empty
@@ -349,7 +350,8 @@ T5 menus and localized strings:
 - Items of type `ITEM_TYPE_DECIMALFIELD` (30) lose their type data with a warning, because the game cannot load that
   type data from fastfiles (`Load_itemDefData_t` has no case for it).
 - Unlike the game, which skips what it cannot load, the compiler reports an error for problems the game would hide at
-  runtime: a menu file of a menu list that cannot be found, a material that cannot be found, a parse error inside of a
+  runtime: a menu file of a menu list that cannot be found, a material that cannot be found (materials of the game are
+  found in zones loaded with `--load`), a parse error inside of a
   `menuDef`, visibility bits outside of 0 to 63,
   list boxes that need more than 16 MiB of rows, a menu list file of 32 KiB or more and a menu list with more than 512
   menus. Like the game, the 512 menus count every menu parsed, including menus with the name of an earlier one.
@@ -367,6 +369,8 @@ T5 menus and localized strings:
   `--localize-prefix-keys`, and every reference takes its last value whatever language it is given for, so a misspelled
   `LANG_ENGLIHS` or a value given only as `LANG_FRENCH` still ends up in an English build. Values for unknown languages are
   warnings in both cases, and so is a reference with more than one value with `--localize-mod-tools`.
+- Without `--localize-prefix-keys` or `--localize-mod-tools`, a warning lists menus that refer to keys of a localize file
+  with the prefix of its name (`"@MOD_HELLO"` for `HELLO` in `mod.str`), because these strings are missing in game.
 
 ## T6 (Call of Duty: Black Ops II)
 

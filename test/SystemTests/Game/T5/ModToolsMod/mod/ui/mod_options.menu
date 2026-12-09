@@ -1,0 +1,16 @@
+#include "ui/menudef.h"
+#include "ui_mp/mod_macros.inc"
+
+{
+    menuDef
+    {
+        name "mod_options"
+        rect 0 0 640 480
+        itemDef
+        {
+            type ITEM_TYPE_TEXT
+            text "@MOD_HELLO"
+            rect 0 0 MOD_ITEM_WIDTH 20
+        }
+    }
+}

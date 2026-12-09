@@ -1,0 +1,14 @@
+#include "ui/menudef.h"
+
+{
+    menuDef
+    {
+        name "mod_hud"
+        rect 0 0 640 480
+        itemDef
+        {
+            type ITEM_TYPE_TEXT
+            text "@MOD_GOODBYE"
+        }
+    }
+}
