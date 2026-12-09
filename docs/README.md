@@ -6,6 +6,7 @@ It brings everything you need for getting started as well as other guides and re
 In case you want to contribute to documentation you can find its source [here](https://github.com/OpenAssetTools/Docs).
 All that remains in this project for now are example projects.
 
-Guides for this fork:
+Documentation in this fork:
 
 - [Building a Black Ops (T5) mod made with the Mod Tools](ModdingT5.md)
+- [Supported asset types](SupportedAssetTypes.md) (including T5 menu and localized string details)
