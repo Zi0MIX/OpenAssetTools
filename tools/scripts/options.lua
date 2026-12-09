@@ -26,8 +26,12 @@ newoption {
 
 -- Reduced builds for faster iteration. See tools/scripts/game_filter.lua.
 newoption {
+    trigger = "all-games",
+    description = "Build all games including IW3, IW4, IW5 and QOS (default is Treyarch T4, T5, T6 only)"
+}
+newoption {
     trigger = "treyarch-only",
-    description = "Build only Treyarch CoD games (T4, T5, T6), excluding IW3, IW4, IW5 and QOS"
+    description = "Build only Treyarch CoD games (T4, T5, T6) — enabled by default; kept for compatibility"
 }
 newoption {
     trigger = "no-tests",
@@ -35,5 +39,5 @@ newoption {
 }
 newoption {
     trigger = "fast",
-    description = "Shorthand for --treyarch-only --no-tests"
+    description = "Shorthand for --no-tests (Treyarch-only and unity batching are already enabled by default)"
 }

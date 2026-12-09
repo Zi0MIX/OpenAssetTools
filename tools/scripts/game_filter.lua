@@ -6,7 +6,7 @@
 local disabledGames = { "IW3", "IW4", "IW5", "QOS" }
 
 function IsTreyarchOnly()
-    return _OPTIONS["treyarch-only"] ~= nil or _OPTIONS["fast"] ~= nil
+    return _OPTIONS["all-games"] == nil
 end
 
 function IsNoTests()

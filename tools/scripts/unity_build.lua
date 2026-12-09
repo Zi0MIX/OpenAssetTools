@@ -80,18 +80,29 @@ UnityBuild.MacroLeakingHeaders = {
     ["gzguts.h"] = true
 }
 
--- Build-time-only tools compiled with -O1 on Linux Release builds
+-- Build-time-only tools and test projects compiled with -O1 on Linux Release builds
 UnityBuild.BuildTimeTools = {
     "ZoneCodeGeneratorLib",
     "ZoneCodeGenerator",
-    "RawTemplater"
+    "RawTemplater",
+    "catch2",
+    "Catch2Common",
+    "ObjCommonTestUtils",
+    "ParserTestUtils",
+    "CommonTests",
+    "ObjCommonTests",
+    "ObjCompilingTests",
+    "ObjLoadingTests",
+    "ObjWritingTests",
+    "ParserTests",
+    "SystemTests",
+    "UnlinkingTests",
+    "ZoneCodeGeneratorLibTests",
+    "ZoneCommonTests"
 }
 
 function UnityBuild:isEnabled()
-    if _OPTIONS["no-unity"] then
-        return false
-    end
-    return _OPTIONS["unity"] ~= nil or _OPTIONS["fast"] ~= nil
+    return _OPTIONS["no-unity"] == nil
 end
 
 -- Mirrors the removal rules of tools/scripts/game_filter.lua
