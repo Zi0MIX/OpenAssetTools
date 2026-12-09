@@ -228,149 +228,158 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | Glasses              | ❌              | ❌              |                                                                              |
 | EmblemSet            | ❌              | ❌              |                                                                              |
 
-T5 menus and localized strings:
+### T5 menu entries and menu lists
 
-- A zone definition entry `menulist,<name>` compiles a single menu file when the name ends with `.menu` and a menu list
-  otherwise, into a `MenuList` and one `menuDef_t` for each menu in it. `menufile`, the type of these rows in the Mod
-  Tools' `mod.csv`, is another name for `menulist`. Like the Mod Tools linker, any other extension is a menu list, so a
-  `.inc` file of macros listed as `menufile` loads nothing. [ModdingT5.md](ModdingT5.md) shows how to build a Mod Tools
-  mod.
-- Menu lists are read like the game reads them: only the files inside of `loadMenu { ... }` blocks are loaded, strings
-  unescape `\"` and `\\`, and text without quotes is one token up to the next whitespace, braces and quotes included
-  (`loadMenu {"ui/a.menu"}` loads nothing). The list ends at its closing `}` (a token starting with `}`), at an empty
-  string and at the end of the file. Text it ignores after that is a warning. A `loadMenu` without `{`, an empty string
-  inside of a block and a block that is not closed make the game stop reading the list and are errors. A string that is
-  not closed before the end of the file is an error wherever the list reaches it, because the game then reads past the
-  end of the file into whatever its buffer holds from earlier files. An empty one is not, it is an empty string that
-  ends the list before the game reads any further.
-- A menu list has an entry for each menu the game parses, in order. A menu file loaded again adds its menus again, with
-  the values of its first load like in the Mod Tools linker. A menu with the name of an earlier one is a warning and its
-  entry is the earlier menu, which is the one the game finds by name. The game's own `ui_mp` list has `menu_lb_filter`
-  once for each leaderboard file. The Mod Tools linker fails with "duplicate menu name" in that case, unless the same
-  file defines the menu again in the same way.
-- Comments are removed before anything else is read, like the game does for menu files, included files and menu lists:
-  quotes do not protect a comment (`"http://..."` ends at the `//`), a block comment joins the text around it
-  on the same line (`1/* */2` is `12`), keeps its newlines and ends with the file it starts in. A NUL character, where the game stops reading, is an error.
-- Menu files are read by a port of the game's token based lexer and precompiler, not by a C preprocessor. Every error the
-  game's precompiler reports is an error, as is anything that makes the game stop reading or that it handles with
-  undefined results. Reading stops at the first error, like in the game. Warnings of the game's precompiler are warnings.
-- Errors the game reports while it continues reading the menu file are errors as well, but the rest of the file is still
-  read so all of them are reported, like the Mod Tools linker reports a menu load error for each of them: tokens other
-  than `menuDef`, `assetGlobalDef` and braces outside of menus (also a `;`), unknown menu, item and `assetGlobalDef`
-  keywords, a second `allowedBinding` of a menu, an `ownerdraw` before the item has an owner draw type, rect
-  reference points other than 0, 1 and 2, a `type` that changes the type of an item after its type data exists (the
-  item keeps its first type until the file fails) and a `textfile` the game cannot read. At most 100 of them are reported
-  for each file. A missing `{` after `assetGlobalDef` makes the game stop reading the file and is an error.
-- `textfile` reads the text of an item from a file of the search paths when the menu is compiled, like the game does when
-  it loads the menu. The text is the whole file up to a NUL character, line breaks and quotes included. A file that
-  cannot be found and a file of 4096 bytes or more, for which the game leaves the text empty, are errors.
-- Tokens are read like the game reads them:
-  - Strings that only whitespace separates are one string, also across lines (`"a"` followed by `"b"` on the next line
-    is `"ab"`). Strings from macro expansions are concatenated with strings that follow them as well. Literals in
-    single quotes are only concatenated with literals in the same file text.
-  - Numbers are read like the game reads them: hexadecimal numbers take lower case digits and `A` as their only upper
-    case digit, so `0x1F` is `0x1` followed by the name `F`. A number that ends with its only dot is an error, because
-    the game reads the end of the token as a digit and gets 4.8 less (the Mod Tools linker writes `fadeClamp 100.` as
-    95.2 and `#if 100. == 100` is false). It is an error even where the game only uses the text of the number, such as `name 100.`, where the
-    game has no problem with it, because the lexer cannot know how the number is used.
-  - An escaped NUL character (`\0`, `\x00`) ends a string like in the game's C strings: `"a\0b"` is `"a"`, a string
-    joined to it is lost, and joining a following string removes the last character before the NUL instead of the
-    closing quote. A string that starts with an escaped NUL character (`"\0"`) is an error: only its opening quote would
-    be left, and the game reads the character before the string when it removes the quotes or joins it to another
-    string. It is an error wherever it appears, also in an unused macro or a skipped block. Unknown escape characters
-    are errors.
-  - Control characters and bytes outside of ASCII are whitespace. Characters that start no token, such as `` ` `` and
-    `@`, are errors.
-  - Strings longer than 1020 characters (including strings concatenated with them), names of 1024 characters or more
-    and numbers of 1023 characters or more are errors.
-- Macros are expanded like the game's precompiler:
-  - Macro arguments are substituted without being expanded first and without running directives, stringizing joins the
-    tokens of an argument without whitespace, and the result of an expansion is read again together with the text that
-    follows it.
-  - `##` merges a name with a name or a number and a string with a string. Other merges fail in the game and are errors.
-    Like the game, a number loses its `l` and `u` suffixes when it is merged (`mode##1u` is `mode1`).
-  - The parameters of a macro may start on a later line. Only parentheses nest inside of them. A macro defined with
-    empty parentheses takes no parameters, and a `(` after whitespace starts the value instead of a parameter list.
-    More than 128 arguments, too many arguments, a macro with parameters used without any, arguments that are not closed before
-    the end of the file and two parameters of the same name are errors. Too few arguments are a warning (the missing
-    ones are empty). A redefinition is a warning.
-  - A definition ends with its line. A `\` continues it on the next line and is dropped, and a `//` comment ending with
-    `\` does not continue it. A definition on the last line of an included file continues with the rest of the line of
-    the `#include`, and a definition that ends with a string also takes a string at the start of the next line (and the
-    rest of that line), because the game reads both as one string.
-  - A macro that refers to itself (the game removes the reference with an error) and macros that keep expanding into
-    each other (the game never finishes reading) are errors. Expansions that come back to an earlier state without
-    reading more of the file never end and are found exactly: the game reads a menu file up to its end, skipping braces
-    outside of menus, and only stops early at an error. Expansions that end may be as long as needed, but more
-    than 1,000,000 tokens waiting to be read at once (the game keeps about 1 KiB of memory for each) and 100,000,000
-    expansions without reading more of the file (hours in the game) are errors. So are more than 1,000 strings from
-    macros that follow each other, because the game reads each of them with another recursive call.
-  - Stringizing an argument to more than the game's token size is an error. The game cuts the string off there, can
-    lose its closing quote and writes past the end of the token.
-- Precompiler directives are run wherever the game finds a `#` or `$`, also in the middle of a line and in macro
-  expansions. Whitespace may follow the `#` and a directive name ends where a name ends (`#if(1)`). A `#` or `$` at the
-  end of a line and unknown directives are errors.
-  - Text after an `#include` on the same line is read after the included file. Many menus end includes with a `;`,
-    which a menu skips, which joins a definition on the last line of the included file, and which is an unknown token
-    outside of menus otherwise.
-  - `#pragma` is ignored with a warning, also in skipped blocks. `#error` in an active block is an error, and `#line`
-    is an error everywhere.
-  - `#eval` and `#evalfloat` produce a number whose value the game never sets, so they are errors outside of skipped
-    blocks. In skipped blocks their expression is still evaluated, like the game does, and has to be valid.
-  - `$evalint(...)` and `$evalfloat(...)` are replaced with the value of their expression. Like the game, a negative
-    value ends up positive, because the game writes it as a minus sign followed by a number that keeps the negative value.
-    `$evalfloat` writes two decimals like the C runtime of the game: halves round up (`1/8.0` is `0.13`) and digits
-    after the 17th significant one are zeros. A result out of the range of a float is an error.
-- Conditional blocks:
-  - `#elif`, `#else` and `#endif` only close a block of their own file. Without an open block of their own file, and
-    `#elif` or `#else` after `#else`, they are errors.
-  - Blocks a file leaves open end with the file with a warning, but only when the file has no comments: the game only
-    closes them when it read the file up to its original length, which it no longer has once comments are removed.
-    Otherwise the blocks stay open for the including file with a warning, and nothing can close them anymore.
-    When such a block reaches the end of a later file or one of its `#elif`, `#else` and `#endif` directives, what the
-    game does depends on where it puts that file in memory, so that is an error. Blocks the menu file itself leaves open
-    end with it, because nothing is read after it.
-- Conditions of `#if`, `#elif` and `$eval...` are evaluated like the game evaluates them, with integer values for
-  `#if` and `#elif` (`#if 0.5` is false, `0b10` is 2), its own reading of the conditional operator `?:`, and
-  `defined NAME` with or without parentheses. A name that is not a macro, strings, literals, division by zero and
-  dividing the smallest integer by -1 (which crashes the game) are errors.
-- Expressions in parentheses for menu and item values are evaluated like the game evaluates them. Numbers are floats in
-  float values, and only comparisons, logical and bitwise operators give integers. An integer result for a float value is an
-  error, because the game reads the memory of the integer as a float: `fadeClamp (2 < 3)` fails and
-  `fadeClamp ((2 < 3) + 0.5)` is 1.5.
-- Include paths are either quoted or between `<` and `>`, may use either slash, and repeated separators count as one.
-  Expressions from included files keep the path with single backslashes for debugging, like the game's. Paths longer
-  than the 63 characters the game supports, files that cannot be found and a file that includes itself are errors.
-  The same length limit applies to the paths of menu files.
-- Menu lists and menu files of the zone, included files, menu files of menu lists and `textfile` files are opened with
-  the name the game's file system opens
-  (`FS_SanitizeFilename`): leading separators are skipped (`/ui/a.menu` is `ui/a.menu`), repeated separators count as
-  one and a dot before a separator or at the end is dropped. A name with `..` or `::` is never found, like in the game,
-  and neither is a name with a drive (`C:/...`), because the game only opens files below its own folder.
-- Items of type `ITEM_TYPE_DECIMALFIELD` (30) lose their type data with a warning, because the game cannot load that
-  type data from fastfiles (`Load_itemDefData_t` has no case for it).
-- Unlike the game, which skips what it cannot load, the compiler reports an error for problems the game would hide at
-  runtime: a menu file of a menu list that cannot be found, a material that cannot be found (materials of the game are
-  found in zones loaded with `--load`), a parse error inside of a
-  `menuDef`, visibility bits outside of 0 to 63,
-  list boxes that need more than 16 MiB of rows, a menu list file of 32 KiB or more and a menu list with more than 512
-  menus. Like the game, the 512 menus count every menu parsed, including menus with the name of an earlier one.
-- Problems the game deliberately tolerates are warnings: a `visible when` expression that cannot be compiled (the game uses
-  the number value of the keyword instead), numbers of `elementtype` and the optional alignment of list box columns that
-  cannot be parsed, malformed expressions such as a missing operand (the game compiles them as they are) and anything after
-  the closing `}` of a menu list, which is never read, even when it is malformed.
-- Localized strings can also be loaded from `localizedstrings/<name>.str` without a language folder. The Linker option
-  `--localize-prefix-keys` prefixes the keys of a localize file with its upper case name (`MOD` for `mod.str`) like the Mod
-  Tools do, for `.str` files that contain the keys without their prefix.
-- Like StringEd, `NOTES` and `FLAGS` lines of a reference are ignored with whatever follows them, the `LANG_` keyword and
-  language names have no case (`lang_English`) and a value before the first `REFERENCE` is an error.
-- By default a reference takes its value for the language of the zone, and values for other languages are ignored. The
-  Linker option `--localize-mod-tools` reads localize files like the Mod Tools linker instead: it implies
-  `--localize-prefix-keys`, and every reference takes its last value whatever language it is given for, so a misspelled
-  `LANG_ENGLIHS` or a value given only as `LANG_FRENCH` still ends up in an English build. Values for unknown languages are
-  warnings in both cases, and so is a reference with more than one value with `--localize-mod-tools`.
-- Without `--localize-prefix-keys` or `--localize-mod-tools`, a warning lists menus that refer to keys of a localize file
-  with the prefix of its name (`"@MOD_HELLO"` for `HELLO` in `mod.str`), because these strings are missing in game.
+See [ModdingT5.md](ModdingT5.md) for a step-by-step guide to building a Mod Tools mod.
+
+- **Zone entries.** `menulist,<name>` compiles a single menu file when `<name>` ends with `.menu` and a menu list
+  otherwise, producing one `MenuList` and one `menuDef_t` per menu. `menufile` (used in Mod Tools `mod.csv` files) is an
+  alias for `menulist`. Like the Mod Tools linker, any extension other than `.menu` is read as a menu list, so a `.inc`
+  macro file listed as `menufile` loads no menus.
+- **Menu list syntax.** Menu lists are read the same way the game reads them. Only files inside `loadMenu { ... }`
+  blocks are loaded. Quoted strings unescape `\"` and `\\`. Unquoted text is a single token up to the next whitespace,
+  including braces and quotes, so `{ loadMenu {"ui/a.menu"} }` loads nothing.
+- **Menu list endings and errors.** A list ends at a token starting with `}`, at an empty string, or at the end of the
+  file. Ignored text after that produces a warning. A `loadMenu` without `{`, an empty string inside a block, and an
+  unclosed block make the game stop reading and are errors. An unclosed string before the end of the file is an error
+  wherever the list reaches it, because the game reads past the end of the file into whatever its buffer holds from
+  earlier files. An unclosed empty string (`"`) at the end of the file is not an error, because it ends the list as an
+  empty string before the game reads further.
+- **Ordering and duplicates.** A menu list keeps an entry for each menu parsed, in order. Reloading a menu file adds its
+  menus again with the values from its first load, like the Mod Tools linker. A duplicate menu name produces a warning
+  and its entry points to the earlier menu, which is the one the game finds by name. The game's own `ui_mp` list has
+  `menu_lb_filter` once for each leaderboard file. The Mod Tools linker fails with "duplicate menu name" in that case,
+  unless the same file defines the menu again in the same way.
+
+### T5 menu lexer and precompiler
+
+Menu files use a port of the game's token-based lexer and precompiler, not a C preprocessor. Every precompiler error,
+and anything that makes the game stop reading or produce undefined results, is an error and stops reading at the first
+failure. Precompiler warnings remain warnings.
+
+- **Comments and NUL bytes.** Comments are stripped before tokenization for menu files, included files, and menu lists.
+  Quotes do not protect comments (`"http://..."` ends at `//`). A block comment joins surrounding text on the same line
+  (`1/* */2` becomes `12`), keeps its newlines, and ends with the file it starts in. A NUL byte, where the game stops
+  reading, is an error.
+- **Strings and escapes.** Adjacent strings separated only by whitespace concatenate, including across lines (`"a"`
+  followed by `"b"` on the next line becomes `"ab"`) and across macro expansions. Single-quoted literals concatenate
+  only with literals in the same file text. An escaped NUL (`\0`, `\x00`) ends a string like in C strings, so `"a\0b"`
+  becomes `"a"`. A string concatenated in the same file text is lost, and a following string joined across macro
+  expansion or `##` drops the last character before the NUL instead of the closing quote. A string starting with an
+  escaped NUL (`"\0"`) is an error everywhere, including in unused macros and skipped blocks, because only its opening
+  quote remains and the game reads before the string when removing quotes or joining strings. Unknown escape characters
+  are errors.
+- **Numbers.** Hexadecimal numbers accept lowercase `a` through `f` and only uppercase `A`, so `0x1F` is `0x1` followed
+  by the name `F`. A number ending with its only dot is an error, because the game reads the end of the token as a digit
+  and gets 4.8 less (the Mod Tools linker writes `fadeClamp 100.` as 95.2 and `#if 100. == 100` is false). This is an
+  error even where the game uses only the text, such as `name 100.`, because the lexer cannot know how the number is
+  used.
+- **Whitespace, invalid characters, and token limits.** Control characters and bytes outside ASCII count as whitespace.
+  Characters that cannot start a token, such as `` ` `` and `@`, are errors. Strings longer than 1020 characters
+  (including concatenated strings), names of 1024 characters or more, decimal, octal, and float numbers of 1023
+  characters or more, and hexadecimal or binary numbers of 1024 characters or more are errors.
+- **Macro expansion and `##`.** Macro arguments are substituted unexpanded without running directives. Stringizing (`#`)
+  joins an argument's tokens without whitespace, and expanded output is read again with the text that follows it. `##`
+  merges a name with a name or a number, and a string with a string. Other merges fail in the game and are errors. Like
+  the game, numbers drop their `l` and `u` suffixes when merged (`mode##1u` becomes `mode1`). Stringizing an argument
+  past the game's token size is an error, because the game cuts the string off, can lose its closing quote, and writes
+  past the end of the token.
+- **Macro parameters and definitions.** Macro arguments at a call site may start on a later line, and only parentheses
+  nest inside them. At a definition, empty parentheses define a macro with no parameters, and a `(` after whitespace
+  starts the value instead of a parameter list. More than 128 parameters or arguments, too many arguments, calling a
+  macro with parameters without any, unclosed arguments at the end of the file, and duplicate parameter names are
+  errors. Too few arguments produce a warning (the missing ones are empty), and redefinition produces a warning. A
+  definition ends with its line; a `\` continues it onto the next line and is dropped, but a `//` comment ending with
+  `\` does not continue it. A definition on the last line of an included file continues with the rest of the `#include`
+  line, and a definition ending with a string also pulls in a string at the start of the next line (and the rest of that
+  line) because the game reads both as one string.
+- **Macro recursion and expansion limits.** A self-referential macro (the game removes the reference with an error) and
+  macros that expand into each other in a cycle (the game never finishes) are errors. Repeating expansions that return
+  to an earlier state without reading more of the file are detected exactly, because the game reads a menu file to the
+  end, skipping braces outside menus, and stops early only on an error. Finite expansions may be arbitrarily long,
+  except these limits are errors: more than 1,000,000 pending tokens (the game keeps about 1 KiB of memory per token),
+  100,000,000 expansions without reading more of the file (hours in the game), and more than 1,000 consecutive strings
+  from macros (the game reads each with another recursive call).
+- **Directives.** Directives run wherever `#` or `$` appears, including mid-line and inside macro expansions. Whitespace
+  may follow `#` or `$`, and a directive name ends where identifier characters end (`#if(1)`). A `#` or `$` at the end
+  of a line and unknown directives are errors. Text after `#include` on the same line is read after the included file;
+  many menus end `#include` with `;`, which is skipped inside menus, joins a definition on the last line of the included
+  file, and is an unknown token outside menus. `#pragma` is ignored with a warning, including in skipped blocks.
+  `#error` in an active block is an error, and `#line` is an error everywhere. `#eval` and `#evalfloat` produce a number
+  whose value the game never sets, so they are errors outside skipped blocks; in skipped blocks their expression is
+  still evaluated and must be valid.
+- **`$evalint` and `$evalfloat`.** `$evalint(...)` and `$evalfloat(...)` expand to the value of their expression. Like
+  the game, a negative value ends up positive, because the game writes a minus sign followed by a number token that
+  keeps the negative value. `$evalfloat` formats two decimal places like the game's C runtime. Halves round up (`1/8.0`
+  is `0.13`), digits after the 17th significant digit are zeros, and a result outside the range of a float is an error.
+- **Conditional blocks.** `#elif`, `#else`, and `#endif` close only a block opened in their own file. Without an open
+  block in that file, or with `#elif` or `#else` after `#else`, they are errors. Blocks left open at the end of a file
+  close with a warning only when that file has no comments, because the game closes them only when it reads the file to
+  its original length, which shrinks when comments are removed. Otherwise, blocks from an included file stay open for
+  the including file with a warning and nothing can close them. If such a block reaches the end of a later file or one
+  of its `#elif`, `#else`, or `#endif` directives, the game's behavior depends on memory layout, so that is an error.
+  Blocks left open by the top-level menu file end with it because nothing is read after it.
+- **Precompiler expressions.** Conditions in `#if`, `#elif`, and `$eval...` match the game's evaluator, with integer
+  values for `#if` and `#elif` (`#if 0.5` is false, `0b10` is 2), the game's reading of `?:`, and `defined NAME` with or
+  without parentheses. A name that is not a macro, strings, literals, division by zero, and dividing the smallest
+  integer by -1 (which crashes the game) are errors.
+
+### T5 menu parsing, paths, and diagnostics
+
+- **Parenthesized expressions.** Constant expressions in parentheses for menu and item values match the game's
+  evaluator. Numbers are floats in float values, and only comparisons, logical, and bitwise operators return integers.
+  An integer result for a float value is an error, because the game reads the integer's memory as a float. For example,
+  `fadeClamp (2 < 3)` fails, while `fadeClamp ((2 < 3) + 0.5)` evaluates to 1.5.
+- **`textfile`.** `textfile` reads an item's text from the search paths at compile time, like the game does when loading
+  the menu. It reads the whole file up to a NUL byte, including line breaks and quotes. A missing file or a file of 4096
+  bytes or more, for which the game leaves the text empty, is an error.
+- **Include and menu file paths.** Include paths may be quoted or between `<` and `>`, accept either slash, and
+  collapse repeated separators. Expressions from included files keep single backslashes in their debug path, like the
+  game's. Paths longer than 63 characters, missing files, and recursive includes (a file including itself directly or
+  indirectly) are errors. The same 63-character limit applies to menu file paths.
+- **File name sanitization.** Zone menu lists and menu files, included files, menu files in menu lists, and `textfile`
+  files are opened using the game's file system rules (`FS_SanitizeFilename`). Leading separators are skipped
+  (`/ui/a.menu` becomes `ui/a.menu`), repeated separators collapse, and a `.` before a separator or at the end is
+  dropped. Names containing `..`, `::`, or a drive (`C:/...`) are never found, because the game only opens files below
+  its own folder.
+- **Dropped type data.** Items of type `ITEM_TYPE_DECIMALFIELD` (30) lose their type data with a warning, because the
+  game cannot load that type data from fastfiles (`Load_itemDefData_t` has no case for it).
+- **Errors that continue reading the file.** Errors the game reports while continuing to read a menu file are errors
+  here as well, and the rest of the file is still read so all of them are reported, like the Mod Tools linker reports a
+  menu load error for each of them (OAT reports at most 100 per file): tokens other than `menuDef`, `assetGlobalDef`,
+  and braces outside menus (including `;`), unknown menu, item, and `assetGlobalDef` keywords, a second
+  `allowedBinding` on a menu, an `ownerdraw` before the item has an owner draw type, rect reference points other than
+  0, 1, and 2, a `type` that changes an item's type after its type data exists (the item keeps its first type until the
+  file fails), and a `textfile` the game cannot read. A missing `{` after `assetGlobalDef` makes the game stop reading
+  and is an immediate error.
+- **Errors for problems the game hides at runtime.** Unlike the game, which skips what it cannot load, the compiler
+  reports errors for a missing menu file in a menu list, a missing material (game materials come from zones loaded with
+  `--load`), a parse error inside a `menuDef`, visibility bits outside 0 to 63, list boxes needing more than 16 MiB of
+  rows, a menu list file of 32 KiB or more, and a menu list with more than 512 menus (counting every menu parsed,
+  including duplicate names).
+- **Warnings for tolerated issues.** Problems the game deliberately tolerates produce warnings: a `visible when`
+  expression that cannot be compiled (the game uses the numeric value of the keyword instead), unparseable `elementtype`
+  numbers and optional list box column alignments, malformed expressions such as a missing operand (the game compiles
+  them as they are), and anything after the closing `}` of a menu list, which is never read even when malformed.
+
+### T5 localized strings
+
+- **File locations and prefixing.** Localized strings can be loaded from `<language>/localizedstrings/<name>.str` or
+  from `localizedstrings/<name>.str` without a language folder. `--localize-prefix-keys` prefixes every key with the
+  uppercase file name and an underscore (`MOD_` for `mod.str`, so `HELLO` becomes `MOD_HELLO`), matching Mod Tools
+  `.str` files that omit the prefix.
+- **StringEd compatibility.** Like StringEd, `FILENOTES`, `NOTES`, and `FLAGS` lines are ignored along with whatever
+  follows them, the `LANG_` keyword and language names are case-insensitive (`lang_English`), and a value before the
+  first `REFERENCE` is an error.
+- **Language selection and `--localize-mod-tools`.** By default, each reference takes the value for the zone's language
+  and ignores other languages. `--localize-mod-tools` matches the Mod Tools linker instead. It implies
+  `--localize-prefix-keys` and uses the last value of every reference regardless of language, so a misspelled
+  `LANG_ENGLIHS` or a value given only as `LANG_FRENCH` still ends up in an English build. Unknown language names
+  produce warnings in both modes, and a reference with more than one value produces a warning under
+  `--localize-mod-tools`.
+- **Missing prefix warning.** Without `--localize-prefix-keys` or `--localize-mod-tools`, Linker warns once per `.str`
+  file if menus refer to keys that only match once prefixed with the file's name (such as `"@MOD_HELLO"` for `HELLO` in
+  `mod.str`), reporting how many references matched and one example location, because those strings are missing in game.
 
 ## T6 (Call of Duty: Black Ops II)
 
