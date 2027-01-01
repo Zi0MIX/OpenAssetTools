@@ -10,3 +10,4 @@ Documentation in this fork:
 
 - [Building a Black Ops (T5) mod made with the Mod Tools](ModdingT5.md)
 - [Supported asset types](SupportedAssetTypes.md) (including T5 menu and localized string details)
+- [Map data as json](MapJson.md): collision, path nodes and entities of T4, T5 and T6 maps

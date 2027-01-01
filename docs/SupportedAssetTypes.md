@@ -160,73 +160,77 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 
 ## T4 (Call of Duty: World at War)
 
-| Asset Type           | Dumping Support | Loading Support | Notes                                                                        |
-|----------------------|-----------------|-----------------|------------------------------------------------------------------------------|
-| PhysPreset           | ✅              | ✅              |                                                                              |
-| PhysConstraints      | ✅              | ❌              |                                                                              |
-| DestructibleDef      | ❌              | ❌              |                                                                              |
-| XAnimParts           | ✅              | ✅              |                                                                              |
-| XModel               | ✅              | ✅              | Model data can be exported to `XMODEL_EXPORT/XMODEL_BIN`, `OBJ`, `GLB/GLTF`. |
-| Material             | ✅              | ✅              |                                                                              |
-| MaterialTechniqueSet | ❌              | ❌              |                                                                              |
-| GfxImage             | ✅              | ✅              |                                                                              |
-| snd_alias_list_t     | ❌              | ❌              |                                                                              |
-| SndDriverGlobals     | ❌              | ❌              |                                                                              |
-| LoadedSound          | ✅              | ❌              |                                                                              |
-| clipMap_t            | ❌              | ❌              |                                                                              |
-| ComWorld             | ❌              | ❌              |                                                                              |
-| GameWorldSp          | ❌              | ❌              |                                                                              |
-| GameWorldMp          | ❌              | ❌              |                                                                              |
-| MapEnts              | ✅              | ✅              |                                                                              |
-| GfxWorld             | ❌              | ❌              |                                                                              |
-| GfxLightDef          | ❌              | ❌              |                                                                              |
-| Font_s               | ✅              | ✅              |                                                                              |
-| MenuList             | ✅              | ✅              | The output is decompiled. The result will not be the same as the input.      |
-| menuDef_t            | ✅              | ✅              | See menulist.                                                                |
-| LocalizeEntry        | ✅              | ✅              |                                                                              |
-| WeaponDef            | ✅              | ✅              |                                                                              |
-| FxEffectDef          | ❌              | ❌              |                                                                              |
-| FxImpactTable        | ❌              | ❌              |                                                                              |
-| RawFile              | ✅              | ✅              |                                                                              |
-| StringTable          | ✅              | ✅              |                                                                              |
-| PackIndex            | ❌              | ❌              |                                                                              |
+| Asset Type           | Dumping Support | Loading Support | Notes                                                                            |
+|----------------------|-----------------|-----------------|----------------------------------------------------------------------------------|
+| PhysPreset           | ✅              | ✅              |                                                                                  |
+| PhysConstraints      | ✅              | ❌              |                                                                                  |
+| DestructibleDef      | ❌              | ❌              |                                                                                  |
+| XAnimParts           | ✅              | ✅              |                                                                                  |
+| XModel               | ✅              | ✅              | Model data can be exported to `XMODEL_EXPORT/XMODEL_BIN`, `OBJ`, `GLB/GLTF`.     |
+| Material             | ✅              | ✅              |                                                                                  |
+| MaterialTechniqueSet | ❌              | ❌              |                                                                                  |
+| GfxImage             | ✅              | ✅              |                                                                                  |
+| snd_alias_list_t     | ❌              | ❌              |                                                                                  |
+| SndDriverGlobals     | ❌              | ❌              |                                                                                  |
+| LoadedSound          | ✅              | ❌              |                                                                                  |
+| clipMap_t            | ⁉️               | ❌              | Collision data can be exported as json for inspection. It cannot be loaded back. |
+| ComWorld             | ❌              | ❌              |                                                                                  |
+| GameWorldSp          | ⁉️               | ❌              | Path data can be exported as json for inspection. It cannot be loaded back.      |
+| GameWorldMp          | ⁉️               | ❌              | Path data can be exported as json for inspection. It cannot be loaded back.      |
+| MapEnts              | ✅              | ✅              |                                                                                  |
+| GfxWorld             | ❌              | ❌              |                                                                                  |
+| GfxLightDef          | ❌              | ❌              |                                                                                  |
+| Font_s               | ✅              | ✅              |                                                                                  |
+| MenuList             | ✅              | ✅              | The output is decompiled. The result will not be the same as the input.          |
+| menuDef_t            | ✅              | ✅              | See menulist.                                                                    |
+| LocalizeEntry        | ✅              | ✅              |                                                                                  |
+| WeaponDef            | ✅              | ✅              |                                                                                  |
+| FxEffectDef          | ❌              | ❌              |                                                                                  |
+| FxImpactTable        | ❌              | ❌              |                                                                                  |
+| RawFile              | ✅              | ✅              |                                                                                  |
+| StringTable          | ✅              | ✅              |                                                                                  |
+| PackIndex            | ❌              | ❌              |                                                                                  |
+
+The json files of `clipMap_t`, `GameWorldSp` and `GameWorldMp` are described in [Map data as json](MapJson.md).
 
 ## T5 (Call of Duty: Black Ops)
 
-| Asset Type           | Dumping Support | Loading Support | Notes                                                                        |
-|----------------------|-----------------|-----------------|------------------------------------------------------------------------------|
-| PhysPreset           | ✅              | ✅              |                                                                              |
-| PhysConstraints      | ✅              | ❌              |                                                                              |
-| DestructibleDef      | ❌              | ❌              |                                                                              |
-| XAnimParts           | ✅              | ✅              |                                                                              |
-| XModel               | ✅              | ✅              | Model data can be exported to `XMODEL_EXPORT/XMODEL_BIN`, `OBJ`, `GLB/GLTF`. |
-| Material             | ✅              | ✅              |                                                                              |
-| MaterialTechniqueSet | ✅              | ❌              | For shaders: only dumps/loads shader bytecode.                               |
-| GfxImage             | ✅              | ❌              | A few special image encodings are not yet supported.                         |
-| SndBank              | ❌              | ❌              |                                                                              |
-| SndPatch             | ❌              | ❌              |                                                                              |
-| clipMap_t            | ❌              | ❌              |                                                                              |
-| ComWorld             | ❌              | ❌              |                                                                              |
-| GameWorldSp          | ❌              | ❌              |                                                                              |
-| GameWorldMp          | ❌              | ❌              |                                                                              |
-| MapEnts              | ✅              | ❌              |                                                                              |
-| GfxWorld             | ❌              | ❌              |                                                                              |
-| GfxLightDef          | ✅              | ✅              |                                                                              |
-| Font_s               | ✅              | ✅              |                                                                              |
-| MenuList             | ❌              | ✅              | Menu files and `.txt` menu lists are compiled like the original linker.      |
-| menuDef_t            | ❌              | ✅              | See menulist.                                                                |
-| LocalizeEntry        | ✅              | ✅              |                                                                              |
-| WeaponVariantDef     | ✅              | ✅              |                                                                              |
-| SndDriverGlobals     | ❌              | ❌              |                                                                              |
-| FxEffectDef          | ❌              | ❌              |                                                                              |
-| FxImpactTable        | ❌              | ❌              |                                                                              |
-| RawFile              | ✅              | ✅              |                                                                              |
-| StringTable          | ✅              | ✅              |                                                                              |
-| PackIndex            | ❌              | ❌              |                                                                              |
-| XGlobals             | ❌              | ❌              |                                                                              |
-| ddlRoot_t            | ❌              | ❌              |                                                                              |
-| Glasses              | ❌              | ❌              |                                                                              |
-| EmblemSet            | ❌              | ❌              |                                                                              |
+| Asset Type           | Dumping Support | Loading Support | Notes                                                                            |
+|----------------------|-----------------|-----------------|----------------------------------------------------------------------------------|
+| PhysPreset           | ✅              | ✅              |                                                                                  |
+| PhysConstraints      | ✅              | ❌              |                                                                                  |
+| DestructibleDef      | ❌              | ❌              |                                                                                  |
+| XAnimParts           | ✅              | ✅              |                                                                                  |
+| XModel               | ✅              | ✅              | Model data can be exported to `XMODEL_EXPORT/XMODEL_BIN`, `OBJ`, `GLB/GLTF`.     |
+| Material             | ✅              | ✅              |                                                                                  |
+| MaterialTechniqueSet | ✅              | ❌              | For shaders: only dumps/loads shader bytecode.                                   |
+| GfxImage             | ✅              | ❌              | A few special image encodings are not yet supported.                             |
+| SndBank              | ❌              | ❌              |                                                                                  |
+| SndPatch             | ❌              | ❌              |                                                                                  |
+| clipMap_t            | ⁉️               | ❌              | Collision data can be exported as json for inspection. It cannot be loaded back. |
+| ComWorld             | ❌              | ❌              |                                                                                  |
+| GameWorldSp          | ⁉️               | ❌              | Path data can be exported as json for inspection. It cannot be loaded back.      |
+| GameWorldMp          | ⁉️               | ❌              | Path data can be exported as json for inspection. It cannot be loaded back.      |
+| MapEnts              | ✅              | ❌              |                                                                                  |
+| GfxWorld             | ❌              | ❌              |                                                                                  |
+| GfxLightDef          | ✅              | ✅              |                                                                                  |
+| Font_s               | ✅              | ✅              |                                                                                  |
+| MenuList             | ❌              | ✅              | Menu files and `.txt` menu lists are compiled like the original linker.          |
+| menuDef_t            | ❌              | ✅              | See menulist.                                                                    |
+| LocalizeEntry        | ✅              | ✅              |                                                                                  |
+| WeaponVariantDef     | ✅              | ✅              |                                                                                  |
+| SndDriverGlobals     | ❌              | ❌              |                                                                                  |
+| FxEffectDef          | ❌              | ❌              |                                                                                  |
+| FxImpactTable        | ❌              | ❌              |                                                                                  |
+| RawFile              | ✅              | ✅              |                                                                                  |
+| StringTable          | ✅              | ✅              |                                                                                  |
+| PackIndex            | ❌              | ❌              |                                                                                  |
+| XGlobals             | ❌              | ❌              |                                                                                  |
+| ddlRoot_t            | ❌              | ❌              |                                                                                  |
+| Glasses              | ❌              | ❌              |                                                                                  |
+| EmblemSet            | ❌              | ❌              |                                                                                  |
+
+The json files of `clipMap_t`, `GameWorldSp` and `GameWorldMp` are described in [Map data as json](MapJson.md).
 
 ### T5 menu entries and menu lists
 
@@ -433,3 +437,5 @@ failure. Precompiler warnings remain warnings.
 | FootstepTableDef       | ❌              | ❌              |                                                                                                                                                                |
 | FootstepFXTableDef     | ❌              | ❌              |                                                                                                                                                                |
 | ZBarrierDef            | ✅              | ✅              |                                                                                                                                                                |
+
+The json files of `clipMap_t`, `GameWorldSp` and `GameWorldMp` are described in [Map data as json](MapJson.md).
