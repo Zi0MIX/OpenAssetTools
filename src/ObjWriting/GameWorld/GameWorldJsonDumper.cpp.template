@@ -1,4 +1,26 @@
-#include "GameWorldJsonDumperT6.h"
+#options GAME (T4, T5, T6)
+
+#filename "Game/" + GAME + "/GameWorld/GameWorldJsonDumper" + GAME + ".cpp"
+
+#set DUMPER_HEADER "\"GameWorldJsonDumper" + GAME + ".h\""
+#set CLASS_NAME "JsonDumper" + GAME
+
+#if GAME == "T4"
+#define FEATURE_T4
+#define GAME_LOWER "t4"
+#elif GAME == "T5"
+#define FEATURE_T5
+#define GAME_LOWER "t5"
+#elif GAME == "T6"
+#define FEATURE_T6
+#define GAME_LOWER "t6"
+#endif
+
+// This file was templated.
+// See GameWorldJsonDumper.cpp.template.
+// Do not modify, changes will be lost.
+
+#include DUMPER_HEADER
 
 #include <format>
 #include <iomanip>
@@ -6,20 +28,35 @@
 #include <type_traits>
 
 using namespace nlohmann;
-using namespace T6;
+using namespace GAME;
 
 namespace
 {
     // Node type names as the game reports them to script (node.type).
     // Taken from the game's own node type name table.
+#if defined(FEATURE_T4)
+    constexpr const char* NODE_TYPE_NAMES[]{
+        "BAD NODE",         "Path",            "Cover Stand",   "Cover Crouch",   "Cover Crouch Window", "Cover Prone", "Cover Right", "Cover Left",
+        "Cover Wide Right", "Cover Wide Left", "Conceal Stand", "Conceal Crouch", "Conceal Prone",       "Reacquire",   "Balcony",     "Scripted",
+        "Begin",            "End",             "Turret",        "Guard",
+    };
+#elif defined(FEATURE_T5)
+    constexpr const char* NODE_TYPE_NAMES[]{
+        "BAD NODE",         "Path",            "Cover Stand",  "Cover Crouch",  "Cover Crouch Window", "Cover Prone",   "Cover Right", "Cover Left",
+        "Cover Wide Right", "Cover Wide Left", "Cover Pillar", "Conceal Stand", "Conceal Crouch",      "Conceal Prone", "Reacquire",   "Balcony",
+        "Scripted",         "Begin",           "End",          "Turret",        "Guard",
+    };
+#elif defined(FEATURE_T6)
     // The name of NODE_NEGOTIATION_END is not visible in the decompilation and follows the "Begin"/"End" pair.
     constexpr const char* NODE_TYPE_NAMES[]{
         "BAD NODE", "Path",    "Cover Stand",   "Cover Crouch",   "Cover Crouch Window", "Cover Prone", "Cover Right", "Cover Left", "Cover Pillar",
         "Ambush",   "Exposed", "Conceal Stand", "Conceal Crouch", "Conceal Prone",       "Reacquire",   "Balcony",     "Scripted",   "Begin",
         "End",      "Turret",  "Guard",
     };
+#endif
     static_assert(std::extent_v<decltype(NODE_TYPE_NAMES)> == NODE_NUMTYPES);
 
+#ifdef FEATURE_T6
     json Vec3ToJson(const vec3_t& v)
     {
         return json::array({v.x, v.y, v.z});
@@ -29,6 +66,17 @@ namespace
     {
         return json::array({v.x, v.y});
     }
+#else
+    json Vec3ToJson(const float (&v)[3])
+    {
+        return json::array({v[0], v[1], v[2]});
+    }
+
+    json Vec2ToJson(const float (&v)[2])
+    {
+        return json::array({v[0], v[1]});
+    }
+#endif
 
     class Dumper
     {
@@ -42,7 +90,9 @@ namespace
         void Dump(json& jRoot) const
         {
             jRoot["nodeCount"] = m_path.nodeCount;
+#ifdef FEATURE_T6
             jRoot["originalNodeCount"] = m_path.originalNodeCount;
+#endif
             jRoot["nodes"] = DumpNodes();
             jRoot["nodeTree"] = DumpNodeTree();
 
@@ -90,8 +140,10 @@ namespace
                     jLink["negotiationLink"] = static_cast<int>(link.negotiationLink);
                 if (link.disconnectCount)
                     jLink["disconnectCount"] = static_cast<int>(link.disconnectCount);
+#ifdef FEATURE_T6
                 if (link.flags)
                     jLink["flags"] = static_cast<int>(link.flags);
+#endif
 
                 jLinks.emplace_back(std::move(jLink));
             }
@@ -223,7 +275,7 @@ namespace
 
 namespace game_world
 {
-    template<typename AssetType> void JsonDumperT6<AssetType>::DumpAsset(AssetDumpingContext& context, const XAssetInfo<typename AssetType::Type>& asset)
+    template<typename AssetType> void CLASS_NAME<AssetType>::DumpAsset(AssetDumpingContext& context, const XAssetInfo<typename AssetType::Type>& asset)
     {
         constexpr auto typeName = GameWorldTypeName<AssetType>();
 
@@ -236,7 +288,7 @@ namespace game_world
         json jRoot;
         jRoot["_type"] = typeName;
         jRoot["_version"] = 1;
-        jRoot["_game"] = "t6";
+        jRoot["_game"] = GAME_LOWER;
         jRoot["name"] = gameWorld.name ? gameWorld.name : "";
 
         const Dumper dumper(context.m_zone.m_script_strings, gameWorld.path);
@@ -245,6 +297,6 @@ namespace game_world
         *assetFile << std::setw(4) << jRoot << "\n";
     }
 
-    template class JsonDumperT6<AssetGameWorldSp>;
-    template class JsonDumperT6<AssetGameWorldMp>;
+    template class CLASS_NAME<AssetGameWorldSp>;
+    template class CLASS_NAME<AssetGameWorldMp>;
 } // namespace game_world

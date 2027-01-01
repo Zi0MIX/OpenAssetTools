@@ -1,0 +1,29 @@
+#options GAME (T4, T5, T6)
+
+#filename "Game/" + GAME + "/ClipMap/ClipMapJsonDumper" + GAME + ".h"
+
+#set GAME_HEADER "\"Game/" + GAME + "/" + GAME + ".h\""
+#set CLASS_NAME "JsonDumper" + GAME
+
+// This file was templated.
+// See ClipMapJsonDumper.h.template.
+// Do not modify, changes will be lost.
+
+#pragma once
+
+#include "Dumping/AbstractAssetDumper.h"
+#include GAME_HEADER
+
+namespace clip_map
+{
+    // Dumps the collision map of a map as json: brush models, brushes, planes, materials,
+    // terrain/patch triangle collision, static models and the collision tree.
+    template<typename AssetType> class CLASS_NAME final : public AbstractAssetDumper<AssetType>
+    {
+    protected:
+        void DumpAsset(AssetDumpingContext& context, const XAssetInfo<typename AssetType::Type>& asset) override;
+    };
+
+    extern template class CLASS_NAME<GAME::AssetClipMap>;
+    extern template class CLASS_NAME<GAME::AssetClipMapPvs>;
+} // namespace clip_map

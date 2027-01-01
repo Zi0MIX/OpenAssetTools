@@ -1,0 +1,28 @@
+#options GAME (T4, T5, T6)
+
+#filename "Game/" + GAME + "/GameWorld/GameWorldJsonDumper" + GAME + ".h"
+
+#set GAME_HEADER "\"Game/" + GAME + "/" + GAME + ".h\""
+#set CLASS_NAME "JsonDumper" + GAME
+
+// This file was templated.
+// See GameWorldJsonDumper.h.template.
+// Do not modify, changes will be lost.
+
+#pragma once
+
+#include "Dumping/AbstractAssetDumper.h"
+#include GAME_HEADER
+
+namespace game_world
+{
+    // Dumps the path data of a game world as json: path nodes, their links, the node lookup tree and the node visibility data.
+    template<typename AssetType> class CLASS_NAME final : public AbstractAssetDumper<AssetType>
+    {
+    protected:
+        void DumpAsset(AssetDumpingContext& context, const XAssetInfo<typename AssetType::Type>& asset) override;
+    };
+
+    extern template class CLASS_NAME<GAME::AssetGameWorldSp>;
+    extern template class CLASS_NAME<GAME::AssetGameWorldMp>;
+} // namespace game_world

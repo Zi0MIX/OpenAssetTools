@@ -1,28 +1,84 @@
-#include "ClipMapJsonDumperT6.h"
+#options GAME (T4, T5, T6)
+
+#filename "Game/" + GAME + "/ClipMap/ClipMapJsonDumper" + GAME + ".cpp"
+
+#set DUMPER_HEADER "\"ClipMapJsonDumper" + GAME + ".h\""
+#set CLASS_NAME "JsonDumper" + GAME
+
+#if GAME == "T4"
+#define FEATURE_T4
+#define GAME_LOWER "t4"
+#elif GAME == "T5"
+#define FEATURE_T5
+#define GAME_LOWER "t5"
+#elif GAME == "T6"
+#define FEATURE_T6
+#define GAME_LOWER "t6"
+#endif
+
+// This file was templated.
+// See ClipMapJsonDumper.cpp.template.
+// Do not modify, changes will be lost.
+
+#include DUMPER_HEADER
 
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <iomanip>
 #include <nlohmann/json.hpp>
+#include <string>
+#include <type_traits>
 
 using namespace nlohmann;
-using namespace T6;
+using namespace GAME;
 
 namespace
 {
-    json Vec3ToJson(const vec3_t& v)
+    // Vectors are either a vec3_t or a plain array, depending on the struct and the game
+    const float* Components(const vec3_t& v)
     {
-        return json::array({v.x, v.y, v.z});
+        return v.v;
     }
+
+#ifndef FEATURE_T6
+    const float* Components(const float (&v)[3])
+    {
+        return v;
+    }
+#endif
+
+    template<typename T> json Vec3ToJson(const T& vec)
+    {
+        const auto* v = Components(vec);
+        return json::array({v[0], v[1], v[2]});
+    }
+
+#ifdef FEATURE_T6
+    using collision_info_t = ClipInfo;
+    using leaf_t = cLeaf_s;
+#else
+    // Before T6 the brush data is part of the clipmap itself
+    using collision_info_t = clipMap_t;
+#ifdef FEATURE_T4
+    using leaf_t = cLeaf_t;
+#else
+    using leaf_t = cLeaf_s;
+#endif
+#endif
 
     class Dumper
     {
     public:
         explicit Dumper(const clipMap_t& clipMap)
             : m_clip_map(clipMap),
+#ifdef FEATURE_T6
               // The game repoints pInfo to the inline info on load and reads cm.info
               m_info(clipMap.info)
+#else
+              m_info(clipMap)
+#endif
         {
         }
 
@@ -31,7 +87,7 @@ namespace
             json jRoot;
             jRoot["_type"] = "clipmap";
             jRoot["_version"] = 1;
-            jRoot["_game"] = "t6";
+            jRoot["_game"] = GAME_LOWER;
             jRoot["name"] = m_clip_map.name ? m_clip_map.name : "";
 
             jRoot["submodels"] = DumpSubModels();
@@ -56,7 +112,7 @@ namespace
         }
 
     private:
-        [[nodiscard]] static json DumpLeaf(const cLeaf_s& leaf)
+        [[nodiscard]] static json DumpLeaf(const leaf_t& leaf)
         {
             return json{
                 {"firstCollAabbIndex", leaf.firstCollAabbIndex},
@@ -120,6 +176,19 @@ namespace
             return jPlanes;
         }
 
+#ifdef FEATURE_T6
+        [[nodiscard]] static std::string MaterialName(const ClipMaterial& material)
+        {
+            return material.name ? material.name : "";
+        }
+#else
+        [[nodiscard]] static std::string MaterialName(const dmaterial_t& material)
+        {
+            // A name that fills the whole array has no terminator
+            return std::string(material.material, strnlen(material.material, std::extent_v<decltype(material.material)>));
+        }
+#endif
+
         [[nodiscard]] json DumpMaterials() const
         {
             auto jMaterials = json::array();
@@ -130,22 +199,54 @@ namespace
             {
                 const auto& material = m_info.materials[i];
                 jMaterials.push_back({
-                    {"name",         material.name ? material.name : ""},
-                    {"surfaceFlags", material.surfaceFlags             },
-                    {"contentFlags", material.contentFlags             },
+                    {"name",         MaterialName(material)},
+                    {"surfaceFlags", material.surfaceFlags },
+                    {"contentFlags", material.contentFlags },
                 });
             }
 
             return jMaterials;
         }
 
+#ifdef FEATURE_T4
+        // T4 brush sides refer to a material, which holds the flags that later games store in the side
+        [[nodiscard]] const dmaterial_t* SideMaterial(const int64_t materialNum) const
+        {
+            if (!m_info.materials || materialNum < 0 || materialNum >= m_info.numMaterials)
+                return nullptr;
+
+            return &m_info.materials[materialNum];
+        }
+
+        [[nodiscard]] json SideContentFlags(const int64_t materialNum) const
+        {
+            const auto* material = SideMaterial(materialNum);
+            return material ? json(material->contentFlags) : json(nullptr);
+        }
+
+        [[nodiscard]] json SideSurfaceFlags(const int64_t materialNum) const
+        {
+            const auto* material = SideMaterial(materialNum);
+            return material ? json(material->surfaceFlags) : json(nullptr);
+        }
+#endif
+
         [[nodiscard]] json DumpBrushSide(const cbrushside_t& side) const
         {
+#ifdef FEATURE_T4
+            json jSide{
+                {"plane",    PlaneIndex(side.plane)            },
+                {"material", side.materialNum                  },
+                {"cflags",   SideContentFlags(side.materialNum)},
+                {"sflags",   SideSurfaceFlags(side.materialNum)},
+            };
+#else
             json jSide{
                 {"plane",  PlaneIndex(side.plane)},
                 {"cflags", side.cflags           },
                 {"sflags", side.sflags           },
             };
+#endif
 
             if (side.plane)
             {
@@ -163,9 +264,35 @@ namespace
                 {"mins",        Vec3ToJson(brush.mins)                                                      },
                 {"maxs",        Vec3ToJson(brush.maxs)                                                      },
                 {"contents",    brush.contents                                                              },
+#ifndef FEATURE_T4
                 {"axialCflags", {std::to_array(brush.axial_cflags[0]), std::to_array(brush.axial_cflags[1])}},
                 {"axialSflags", {std::to_array(brush.axial_sflags[0]), std::to_array(brush.axial_sflags[1])}},
+#endif
             };
+
+#ifdef FEATURE_T4
+            auto jAxialMaterials = json::array();
+            auto jAxialCflags = json::array();
+            auto jAxialSflags = json::array();
+            for (const auto& materialNums : brush.axialMaterialNum)
+            {
+                auto jMaterials = json::array();
+                auto jCflags = json::array();
+                auto jSflags = json::array();
+                for (const auto materialNum : materialNums)
+                {
+                    jMaterials.push_back(materialNum);
+                    jCflags.emplace_back(SideContentFlags(materialNum));
+                    jSflags.emplace_back(SideSurfaceFlags(materialNum));
+                }
+                jAxialMaterials.emplace_back(std::move(jMaterials));
+                jAxialCflags.emplace_back(std::move(jCflags));
+                jAxialSflags.emplace_back(std::move(jSflags));
+            }
+            jBrush["axialMaterials"] = std::move(jAxialMaterials);
+            jBrush["axialCflags"] = std::move(jAxialCflags);
+            jBrush["axialSflags"] = std::move(jAxialSflags);
+#endif
 
             auto jSides = json::array();
             if (brush.sides)
@@ -201,12 +328,15 @@ namespace
         [[nodiscard]] static json DumpStaticModel(const cStaticModel_s& staticModel)
         {
             const char* modelName = staticModel.xmodel && staticModel.xmodel->name ? staticModel.xmodel->name : "";
-            if (modelName[0] == ',')
+            [[maybe_unused]] const auto isReference = modelName[0] == ',';
+            if (isReference)
                 modelName++;
 
             json jStaticModel{
                 {"model",         modelName                                                                                                                 },
+#ifdef FEATURE_T6
                 {"contents",      staticModel.contents                                                                                                      },
+#endif
                 {"origin",        Vec3ToJson(staticModel.origin)                                                                                            },
                 {"invScaledAxis",
                  json::array({Vec3ToJson(staticModel.invScaledAxis[0]), Vec3ToJson(staticModel.invScaledAxis[1]), Vec3ToJson(staticModel.invScaledAxis[2])})},
@@ -214,23 +344,30 @@ namespace
                 {"absmax",        Vec3ToJson(staticModel.absmax)                                                                                            },
             };
 
+#ifndef FEATURE_T6
+            // Before T6 only the model knows its contents. A reference to a model of another zone has no data.
+            if (staticModel.xmodel && !isReference)
+                jStaticModel["contents"] = staticModel.xmodel->contents;
+#endif
+
             // The game stores each axis divided by the model's scale.
             // Computed in double and rounded to float once, so that MSVC (SSE) and 32 bit gcc (x87) produce the same values.
-            const auto& axis0 = staticModel.invScaledAxis[0];
-            const double x = axis0.x;
-            const double y = axis0.y;
-            const double z = axis0.z;
+            const auto* axis0 = Components(staticModel.invScaledAxis[0]);
+            const double x = axis0[0];
+            const double y = axis0[1];
+            const double z = axis0[2];
             const double invScale = std::sqrt(x * x + y * y + z * z);
             if (invScale > 0.0)
             {
                 const double scale = 1.0 / invScale;
                 auto jAxis = json::array();
-                for (const auto& row : staticModel.invScaledAxis)
+                for (const auto& axis : staticModel.invScaledAxis)
                 {
+                    const auto* row = Components(axis);
                     jAxis.push_back(json::array({
-                        static_cast<float>(row.x * scale),
-                        static_cast<float>(row.y * scale),
-                        static_cast<float>(row.z * scale),
+                        static_cast<float>(row[0] * scale),
+                        static_cast<float>(row[1] * scale),
+                        static_cast<float>(row[2] * scale),
                     }));
                 }
 
@@ -273,7 +410,11 @@ namespace
 
             for (auto i = 0; i < m_clip_map.triCount; i++)
             {
+#ifdef FEATURE_T6
                 const auto& tri = m_clip_map.triIndices[i];
+#else
+                const auto* tri = &m_clip_map.triIndices[3 * i];
+#endif
                 jTriIndices.push_back(json::array({tri[0], tri[1], tri[2]}));
             }
 
@@ -449,13 +590,13 @@ namespace
         }
 
         const clipMap_t& m_clip_map;
-        const ClipInfo& m_info;
+        const collision_info_t& m_info;
     };
 } // namespace
 
 namespace clip_map
 {
-    template<typename AssetType> void JsonDumperT6<AssetType>::DumpAsset(AssetDumpingContext& context, const XAssetInfo<typename AssetType::Type>& asset)
+    template<typename AssetType> void CLASS_NAME<AssetType>::DumpAsset(AssetDumpingContext& context, const XAssetInfo<typename AssetType::Type>& asset)
     {
         const auto assetFile = context.OpenAssetFile(std::format("{}.clipmap.json", asset.m_name));
         if (!assetFile)
@@ -465,6 +606,6 @@ namespace clip_map
         *assetFile << std::setw(4) << dumper.Dump() << "\n";
     }
 
-    template class JsonDumperT6<AssetClipMap>;
-    template class JsonDumperT6<AssetClipMapPvs>;
+    template class CLASS_NAME<AssetClipMap>;
+    template class CLASS_NAME<AssetClipMapPvs>;
 } // namespace clip_map

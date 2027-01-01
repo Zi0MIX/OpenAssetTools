@@ -1,6 +1,8 @@
 #include "ObjWriterT4.h"
 
+#include "Game/T4/ClipMap/ClipMapJsonDumperT4.h"
 #include "Game/T4/Font/FontDumperT4.h"
+#include "Game/T4/GameWorld/GameWorldJsonDumperT4.h"
 #include "Game/T4/Image/ImageDumperT4.h"
 #include "Game/T4/Maps/MapEntsDumperT4.h"
 #include "Game/T4/Material/MaterialJsonDumperT4.h"
@@ -27,6 +29,10 @@ void ObjWriter::RegisterAssetDumpers(AssetDumpingContext& context)
     RegisterAssetDumper(std::make_unique<material::JsonDumperT4>());
     RegisterAssetDumper(std::make_unique<image::DumperT4>());
     RegisterAssetDumper(std::make_unique<sound::LoadedSoundDumperT4>());
+    RegisterAssetDumper(std::make_unique<clip_map::JsonDumperT4<AssetClipMap>>());
+    RegisterAssetDumper(std::make_unique<clip_map::JsonDumperT4<AssetClipMapPvs>>());
+    RegisterAssetDumper(std::make_unique<game_world::JsonDumperT4<AssetGameWorldSp>>());
+    RegisterAssetDumper(std::make_unique<game_world::JsonDumperT4<AssetGameWorldMp>>());
     RegisterAssetDumper(std::make_unique<map_ents::DumperT4>());
     RegisterAssetDumper(std::make_unique<font::JsonDumperT4>());
     RegisterAssetDumper(std::make_unique<menu::MenuListDumperT4>());

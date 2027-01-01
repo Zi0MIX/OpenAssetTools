@@ -1,6 +1,8 @@
 #include "ObjWriterT5.h"
 
+#include "Game/T5/ClipMap/ClipMapJsonDumperT5.h"
 #include "Game/T5/Font/FontDumperT5.h"
+#include "Game/T5/GameWorld/GameWorldJsonDumperT5.h"
 #include "Game/T5/Image/ImageDumperT5.h"
 #include "Game/T5/Maps/MapEntsDumperT5.h"
 #include "Game/T5/Material/MaterialJsonDumperT5.h"
@@ -35,10 +37,11 @@ void ObjWriter::RegisterAssetDumpers(AssetDumpingContext& context)
     RegisterAssetDumper(std::make_unique<image::DumperT5>());
     // REGISTER_DUMPER(AssetDumperSndBank, m_sound_bank)
     // REGISTER_DUMPER(AssetDumperSndPatch, m_sound_patch)
-    // REGISTER_DUMPER(AssetDumperClipMap, m_clip_map)
+    RegisterAssetDumper(std::make_unique<clip_map::JsonDumperT5<AssetClipMap>>());
+    RegisterAssetDumper(std::make_unique<clip_map::JsonDumperT5<AssetClipMapPvs>>());
     // REGISTER_DUMPER(AssetDumperComWorld, m_com_world)
-    // REGISTER_DUMPER(AssetDumperGameWorldSp, m_game_world_sp)
-    // REGISTER_DUMPER(AssetDumperGameWorldMp, m_game_world_mp)
+    RegisterAssetDumper(std::make_unique<game_world::JsonDumperT5<AssetGameWorldSp>>());
+    RegisterAssetDumper(std::make_unique<game_world::JsonDumperT5<AssetGameWorldMp>>());
     RegisterAssetDumper(std::make_unique<map_ents::DumperT5>());
     // REGISTER_DUMPER(AssetDumperGfxWorld, m_gfx_world)
     RegisterAssetDumper(std::make_unique<light_def::DumperT5>());
